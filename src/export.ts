@@ -34,7 +34,7 @@ async function pickCodec(width: number, height: number, fps: number, bitrate: nu
 const tick = () => new Promise<void>(r => setTimeout(r, 0));
 
 export async function renderVideo(wrap: Wrap, opts: VideoOptions): Promise<VideoResult> {
-  await ensureFonts();
+  await ensureFonts(wrap);
   const r = new WrapRenderer();
   try {
     r.setWrap(wrap);
@@ -108,7 +108,7 @@ async function recordRealtime(r: WrapRenderer, _wrap: Wrap, opts: VideoOptions, 
 }
 
 export async function renderStills(wrap: Wrap, onProgress: (done: number, total: number) => void): Promise<Blob> {
-  await ensureFonts();
+  await ensureFonts(wrap);
   const r = new WrapRenderer();
   try {
     r.setWrap(wrap);

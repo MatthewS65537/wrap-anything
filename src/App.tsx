@@ -1,14 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { decodeShare, encodeShare, EXAMPLES, exportJson, FORMAT_LABEL, loadWrap, parseCsv, sanitizeWrap, saveWrap, slugify, type Format, type Style, type Wrap } from './model';
-import { download } from './export';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { blankWrap, decodeShare, encodeShare, EXAMPLES, exportJson, FORMAT_LABEL, hasSavedWrap, loadWrap, parseCsv, sanitizeWrap, saveWrap, slugify, type Format, type Stat, type Style, type Wrap } from './model';
 import { ensureFonts } from './render/paint';
-import { Editor } from './ui/Editor';
-import { ExportDialog } from './ui/ExportDialog';
-import { ThemePicker } from './ui/ThemePicker';
 import { chromeVars } from './theme';
-import { Player } from './ui/Player';
-import { Stage } from './ui/Stage';
-import { IconDownload, IconFilm, IconLink, IconPlay, IconUpload } from './ui/icons';
+import { Editor, PaceField, type Edit } from './ui/Editor';
+import { usePhone, useVisibleViewport } from './ui/hooks';
+import { IconDownload, IconEdit, IconFilm, IconLink, IconPalette, IconPlay, IconPlus, IconShare } from './ui/icons';
+import { Sheet } from './ui/Sheet';
+import type { Focus } from './ui/Stage';
+import { StartSheet } from './ui/StartSheet';
+import { ThemePanel, ThemePicker } from './ui/ThemePicker';
+
+const Stage = lazy(() => import('./ui/Stage'));
+const Player = lazy(() => import('./ui/Player'));
+const ExportDialog = lazy(() => import('./ui/ExportDialog'));
+
+const FORMATS = Object.keys(FORMAT_LABEL) as Format[];
+type Tab = 'edit' | 'look' | 'share';
 
 function readShared(): Wrap | null {
   const m = location.hash.match(/[#&]w=([A-Za-z0-9_-]+)/);
@@ -16,130 +23,215 @@ function readShared(): Wrap | null {
   try { return decodeShare(m[1]); } catch { return null; }
 }
 
+function download(blob: Blob, name: string) { void import('./export').then(m => m.download(blob, name)); }
+
 export function App() {
+  const [first] = useState(() => !hasSavedWrap());
   const [wrap, setWrap] = useState<Wrap>(loadWrap);
   const [shared, setShared] = useState<Wrap | null>(readShared);
-  const [ready, setReady] = useState(false);
+  const [fonts, setFonts] = useState<Partial<Record<Style, boolean>>>({});
   const [selected, setSelected] = useState<string | null>(null);
-  const [focus, setFocus] = useState<{ index: number; nonce: number } | null>(null);
+  const [focus, setFocus] = useState<Focus | null>(null);
   const [player, setPlayer] = useState<number | null>(null);
   const [exporting, setExporting] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [starting, setStarting] = useState(first && !shared);
+  const [tab, setTab] = useState<Tab>('edit');
+  const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
   const [shareUrl, setShareUrl] = useState<string | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
   const toastTimer = useRef(0);
+  const phone = usePhone();
+  useVisibleViewport(phone);
 
-  useEffect(() => { ensureFonts().then(() => setReady(true)); }, []);
+  const shown = shared ?? wrap, ready = !!fonts[shown.style];
+  const latest = useRef(wrap);
+  latest.current = wrap;
+
+  useEffect(() => { void ensureFonts(shown).then(() => setFonts(f => (f[shown.style] ? f : { ...f, [shown.style]: true }))); }, [shown]);
   useEffect(() => { const t = setTimeout(() => saveWrap(wrap), 250); return () => clearTimeout(t); }, [wrap]);
-  useEffect(() => { document.documentElement.dataset.style = (shared ?? wrap).style; }, [wrap.style, shared]);
+  useEffect(() => {
+    const flush = () => saveWrap(latest.current);
+    window.addEventListener('pagehide', flush);
+    return () => window.removeEventListener('pagehide', flush);
+  }, []);
+  useEffect(() => { document.documentElement.dataset.style = shown.style; }, [shown.style]);
 
-  const say = useCallback((msg: string) => {
-    setToast(msg);
+  const say = useCallback((text: string, undo?: () => void) => {
+    setToast({ text, undo });
     clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 2600);
+    toastTimer.current = window.setTimeout(() => setToast(null), undo ? 8000 : 2800);
   }, []);
 
-  const select = (id: string | null, slide: number) => { setSelected(id); setFocus({ index: slide, nonce: Math.random() }); };
+  const edit = setWrap as Edit;
+  const show = useCallback((slide: number, replay = false) => setFocus({ slide, replay, nonce: Math.random() }), []);
+  const select = useCallback((id: string | null, slide: number) => { setSelected(id); show(slide); }, [show]);
   const set = <K extends keyof Wrap>(k: K, v: Wrap[K]) => setWrap(w => ({ ...w, [k]: v }));
+  const setLook = useCallback((patch: Partial<Wrap>) => setWrap(w => ({ ...w, ...patch })), []);
 
-  const copyLink = async () => {
-    const url = (import.meta.env.VITE_SHARE_BASE || location.origin + location.pathname) + '#w=' + encodeShare(wrap);
-    try { await navigator.clipboard.writeText(url); say('Link copied. Anyone with it can watch this wrap.'); }
-    catch { setShareUrl(url); }
+  const removed = useCallback((stat: Stat, index: number) => {
+    say('Removed ' + (stat.label || 'the stat'), () => {
+      setWrap(w => ({ ...w, stats: [...w.stats.slice(0, index), stat, ...w.stats.slice(index)] }));
+      select(stat.id, index + 1);
+    });
+  }, [say, select]);
+
+  /** Swaps in a whole wrap, keeping the old one a click away. */
+  const replace = (next: Wrap, message: string) => {
+    const old = latest.current;
+    setWrap(next);
+    setSelected(null);
+    setStarting(false);
+    setTab('edit');
+    show(0, true);
+    say(message, () => { setWrap(old); setSelected(null); show(0, true); });
   };
 
   const importFile = async (file: File) => {
     try {
       const text = await file.text();
-      const data = /\.csv$/i.test(file.name) || (!text.trim().startsWith('{') && !text.trim().startsWith('[')) ? parseCsv(text) : JSON.parse(text);
-      const next = sanitizeWrap(data, wrap);
-      setWrap(next);
-      setSelected(null);
-      say('Imported ' + next.stats.length + ' stats from ' + file.name);
+      const data = /\.csv$/i.test(file.name) || !/^\s*[{[]/.test(text) ? parseCsv(text) : JSON.parse(text);
+      const next = sanitizeWrap(data, latest.current);
+      replace(next, 'Opened ' + file.name + ', ' + next.stats.length + (next.stats.length === 1 ? ' stat' : ' stats'));
     } catch (e) {
-      say('Could not import ' + file.name + ': ' + ((e as Error).message || 'unreadable file'));
+      say('Could not open ' + file.name + ': ' + ((e as Error).message || 'unreadable file'));
     }
   };
 
-  const loadExample = (id: string) => {
-    const ex = EXAMPLES.find(e => e.id === id);
-    if (!ex) return;
-    setWrap(ex.wrap());
-    setSelected(null);
-    setFocus({ index: 0, nonce: Math.random() });
-    say('Loaded the ' + ex.name.toLowerCase() + ' example');
+  const link = () => (import.meta.env.VITE_SHARE_BASE || location.origin + location.pathname) + '#w=' + encodeShare(wrap);
+  const copyLink = async () => {
+    const url = link();
+    try { await navigator.clipboard.writeText(url); say('Link copied. Anyone with it can watch this wrap.'); }
+    catch { setShareUrl(url); }
   };
+  const sendLink = async () => {
+    try { await navigator.share({ title: wrap.title || 'A wrap for you', url: link() }); }
+    catch (e) { if ((e as Error).name !== 'AbortError') void copyLink(); }
+  };
+  const saveFile = () => download(new Blob([exportJson(wrap)], { type: 'application/json' }), slugify(wrap.title) + '.json');
 
+  const closeShared = useCallback(() => { setShared(null); history.replaceState(null, '', location.pathname); }, []);
   const sharedExtra = useMemo(() => shared && (
-    <button className="pill-btn" onClick={() => { setWrap(shared); setShared(null); history.replaceState(null, '', location.pathname); }}>Edit a copy</button>
-  ), [shared]);
+    <button className="pill-btn" onClick={() => { setWrap(shared); closeShared(); }}>Edit a copy</button>
+  ), [shared, closeShared]);
 
   if (shared) {
     return ready
-      ? <Player wrap={shared} start={0} extra={sharedExtra} onClose={() => { setShared(null); history.replaceState(null, '', location.pathname); }} />
+      ? <Suspense fallback={<div className="boot" />}><Player wrap={shared} start={0} extra={sharedExtra} onClose={closeShared} /></Suspense>
       : <div className="boot" />;
   }
 
+  const styles = (
+    <div className="style-switch" role="radiogroup" aria-label="Style">
+      {(['modern', 'classic'] as Style[]).map(s => (
+        <button key={s} role="radio" aria-checked={wrap.style === s} onClick={() => set('style', s)}>
+          <span className={'swatch swatch-' + s} aria-hidden="true" />{s === 'modern' ? 'Modern' : 'Classic'}
+        </button>
+      ))}
+    </div>
+  );
+
   return (
-    <div className="app" data-style={wrap.style} style={chromeVars(wrap) as React.CSSProperties}>
+    <div className="app" data-style={wrap.style} data-tab={tab} style={chromeVars(wrap) as React.CSSProperties}>
       <header className="topbar">
         <h1 className="brand">
           <svg viewBox="0 0 32 32" aria-hidden="true"><rect className="brand-box" x="3" y="11" width="26" height="18" rx="4" /><rect className="brand-box" x="1.5" y="5.5" width="29" height="7" rx="3" /><rect className="brand-ribbon" x="14" y="5.5" width="4" height="23.5" /></svg>
           <span>Wrap Anything</span>
         </h1>
-        <div className="style-switch" role="radiogroup" aria-label="Style">
-          {(['modern', 'classic'] as Style[]).map(s => (
-            <button key={s} role="radio" aria-checked={wrap.style === s} onClick={() => set('style', s)}>
-              <span className={'swatch swatch-' + s} aria-hidden="true" />{s === 'modern' ? 'Modern' : 'Classic'}
-            </button>
-          ))}
-        </div>
-        <ThemePicker wrap={wrap} onChange={patch => setWrap(w => ({ ...w, ...patch }))} />
-        <label className="select">
-          <span className="visually-hidden">Format</span>
-          <select value={wrap.format} onChange={e => set('format', e.target.value as Format)}>
-            {(Object.keys(FORMAT_LABEL) as Format[]).map(f => <option key={f} value={f}>{FORMAT_LABEL[f]}</option>)}
-          </select>
-        </label>
-        <span className="spacer" />
-        <button className="ghost-btn" onClick={copyLink}><IconLink /><span className="hide-sm">Copy link</span></button>
-        <button className="ghost-btn" onClick={() => setPlayer(0)}><IconPlay /><span className="hide-sm">Play</span></button>
-        <button className="primary" onClick={() => setExporting(true)}><IconFilm />Export</button>
+        {phone && <span className="spacer" />}
+        <button className="ghost-btn new-btn" onClick={() => setStarting(true)}><IconPlus />New</button>
+        {!phone && (
+          <>
+            {styles}
+            <ThemePicker wrap={wrap} onChange={setLook} />
+            <label className="select">
+              <span className="visually-hidden">Format</span>
+              <select value={wrap.format} onChange={e => set('format', e.target.value as Format)}>
+                {FORMATS.map(f => <option key={f} value={f}>{FORMAT_LABEL[f]}</option>)}
+              </select>
+            </label>
+            <span className="spacer" />
+            <button className="ghost-btn" onClick={copyLink}><IconLink />Copy link</button>
+          </>
+        )}
+        <button className="ghost-btn" onClick={() => setPlayer(0)}><IconPlay />Play</button>
+        {!phone && <button className="primary" onClick={() => setExporting(true)}><IconFilm />Export</button>}
       </header>
 
       <main className="workspace">
         <aside className="panel">
-          <Editor wrap={wrap} onChange={setWrap} selected={selected} onSelect={select} />
-          <footer className="panel-foot">
-            <label className="select small">
-              <span className="visually-hidden">Start from an example</span>
-              <select value="" onChange={e => loadExample(e.target.value)}>
-                <option value="" disabled>Start from an example</option>
-                {EXAMPLES.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
-              </select>
-            </label>
-            <button className="text-btn" onClick={() => fileRef.current?.click()}><IconUpload /> Import</button>
-            <button className="text-btn" onClick={() => download(new Blob([exportJson(wrap)], { type: 'application/json' }), slugify(wrap.title) + '.json')}><IconDownload /> JSON</button>
-            <input ref={fileRef} type="file" accept=".json,.csv,application/json,text/csv" hidden onChange={e => { const f = e.target.files?.[0]; if (f) importFile(f); e.target.value = ''; }} />
-          </footer>
+          {(!phone || tab === 'edit') && (
+            <Editor wrap={wrap} edit={edit} selected={selected} phone={phone} onSelect={select} onShow={show} onRemoved={removed} />
+          )}
+          {phone && tab === 'look' && (
+            <div className="pane">
+              <section className="group">
+                <h2>Style</h2>
+                {styles}
+              </section>
+              <section className="group">
+                <h2>Colours</h2>
+                <ThemePanel wrap={wrap} onChange={setLook} />
+              </section>
+              <section className="group">
+                <h2>Shape and pace</h2>
+                <div className="segmented shapes" role="radiogroup" aria-label="Format">
+                  {FORMATS.map(f => (
+                    <button key={f} role="radio" aria-checked={wrap.format === f} onClick={() => set('format', f)}><i className={'shape shape-' + f} aria-hidden="true" />{FORMAT_LABEL[f]}</button>
+                  ))}
+                </div>
+                <PaceField pace={wrap.pace} edit={edit} />
+              </section>
+            </div>
+          )}
+          {phone && tab === 'share' && (
+            <div className="pane share-pane">
+              <section className="group">
+                <h2>Send a link</h2>
+                <p className="muted">Anyone with the link can watch your wrap. They can’t change it.</p>
+                {'share' in navigator && <button className="primary" onClick={sendLink}><IconShare />Share link</button>}
+                <button className={'share' in navigator ? undefined : 'primary'} onClick={copyLink}><IconLink />Copy link</button>
+              </section>
+              <section className="group">
+                <h2>Save it</h2>
+                <button onClick={() => setExporting(true)}><IconFilm />Export video or slides</button>
+                <button onClick={saveFile}><IconDownload />Save wrap file</button>
+              </section>
+            </div>
+          )}
         </aside>
-        <Stage wrap={wrap} ready={ready} focus={focus} paused={player !== null || busy} onOpenPlayer={i => setPlayer(i)} />
+        <Suspense fallback={<section className="stage" aria-label="Preview" data-format={wrap.format} />}>
+          <Stage wrap={wrap} ready={ready} focus={focus} paused={player !== null || exporting || (starting && !first)} quiet={first} onOpenPlayer={setPlayer} />
+        </Suspense>
       </main>
 
-      {player !== null && <Player wrap={wrap} start={player} onClose={() => setPlayer(null)} />}
-      {exporting && <ExportDialog wrap={wrap} onClose={() => setExporting(false)} onBusy={setBusy} />}
-      {shareUrl && (
-        <dialog className="sheet share" open aria-labelledby="share-h">
-          <header className="sheet-head"><h2 id="share-h">Share this wrap</h2></header>
-          <div className="sheet-body">
-            <p className="muted">This browser blocked the clipboard here. Select the link and copy it.</p>
-            <input readOnly value={shareUrl} autoFocus onFocus={e => e.currentTarget.select()} aria-label="Share link" />
-            <button className="primary" onClick={() => setShareUrl(null)}>Done</button>
-          </div>
-        </dialog>
+      {phone && (
+        <nav className="tabs" aria-label="Sections">
+          {([['edit', 'Edit', IconEdit], ['look', 'Look', IconPalette], ['share', 'Share', IconShare]] as const).map(([id, name, Icon]) => (
+            <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}><Icon />{name}</button>
+          ))}
+        </nav>
       )}
-      <div className="toast" role="status" aria-live="polite" data-show={!!toast || undefined}>{toast}</div>
+
+      <Suspense fallback={null}>
+        {player !== null && <Player wrap={wrap} start={player} onClose={() => setPlayer(null)} />}
+        {exporting && <ExportDialog wrap={wrap} onSaveFile={saveFile} onClose={() => setExporting(false)} />}
+      </Suspense>
+      {starting && (
+        <StartSheet
+          first={first} onClose={() => setStarting(false)} onFile={importFile}
+          onBlank={() => { const next = blankWrap(wrap); replace(next, 'Started an empty wrap'); setSelected(null); }}
+          onExample={id => { const ex = EXAMPLES.find(e => e.id === id)!; replace(ex.wrap(), 'Opened “' + ex.name + '”'); }}
+        />
+      )}
+      {shareUrl && (
+        <Sheet title="Share this wrap" onClose={() => setShareUrl(null)}>
+          <p className="muted">This browser blocked copying here. Select the link and copy it.</p>
+          <input readOnly value={shareUrl} autoFocus onFocus={e => e.currentTarget.select()} aria-label="Share link" />
+        </Sheet>
+      )}
+      <div className="toast" role="status" aria-live="polite" data-show={!!toast || undefined}>
+        <span>{toast?.text}</span>
+        {toast?.undo && <button onClick={() => { toast.undo!(); setToast(null); }}>Undo</button>}
+      </div>
     </div>
   );
 }

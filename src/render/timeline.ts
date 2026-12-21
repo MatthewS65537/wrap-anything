@@ -1,4 +1,5 @@
-import type { Format, Stat, StatKind, Style, Wrap } from '../model';
+import type { Format, Stat, StatKind, Wrap } from '../model';
+import { assignObjects, type ObjectId } from '../objects';
 import { modernTheme, themeOf } from '../theme';
 
 export const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v));
@@ -6,11 +7,14 @@ export const seg = (t: number, a: number, b: number) => clamp((t - a) / (b - a))
 export const easeOutCubic = (p: number) => 1 - (1 - p) ** 3;
 export const easeInCubic = (p: number) => p * p * p;
 export const easeInOutCubic = (p: number) => (p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2);
+export const easeOutQuart = (p: number) => 1 - (1 - p) ** 4;
 export const easeOutExpo = (p: number) => (p >= 1 ? 1 : 1 - 2 ** (-10 * p));
 export const easeOutBack = (p: number) => {
   const c1 = 1.5, c3 = c1 + 1;
   return 1 + c3 * (p - 1) ** 3 + c1 * (p - 1) ** 2;
 };
+/** Swells slightly before it goes; the way out for things that came in with easeOutBack. */
+export const easeInBack = (p: number) => 2.4 * p * p * p - 1.4 * p * p;
 /** A fall that lands with one small settle; stays at or above the resting point. */
 export const drop = (p: number) => (p < 0.72 ? (p / 0.72) ** 2 : 1 - 0.06 * Math.sin((Math.PI * (p - 0.72)) / 0.28));
 export const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
@@ -21,34 +25,46 @@ export interface Slide {
   kind: SlideKind;
   stat?: Stat;
   statIndex: number;
+  /** The 3D object a stat slide shows. */
+  object?: ObjectId;
   duration: number;
   accent: string;
   /** Position of the accent in the theme palette, so neighbours can follow it. */
   tone: number;
   /** Classic only: which ground the slide sits on. */
   ground: 'paper' | 'wood';
+  /** Everything the 3D scene is built from. Text-only edits leave it alone, so they never rebuild a scene. */
   key: string;
+}
+
+function sceneKey(w: Wrap, s: Slide) {
+  const theme = themeOf(w).key;
+  if (!s.stat) return JSON.stringify([theme, s.kind, s.kind === 'outro' ? w.stats.slice(0, 6).map(x => x.kind) : 0]);
+  return JSON.stringify([theme, s.object, s.tone, s.ground, s.stat.kind === 'list' ? s.stat.items.map(i => i.value) : s.stat.value]);
+}
+
+/** The same slide drawn as a different object, for the picker's thumbnails. */
+export function withObject(w: Wrap, slide: Slide, object: ObjectId): Slide {
+  const s = { ...slide, object };
+  s.key = sceneKey(w, s);
+  return s;
 }
 
 export function buildSlides(w: Wrap): Slide[] {
   const out: Slide[] = [];
-  const theme = themeOf(w).key;
+  const objects = assignObjects(w.stats, w.style);
   const pal = modernTheme(w).palette;
   out.push({ kind: 'intro', statIndex: -1, duration: w.pace, accent: pal[0], tone: 0, ground: 'wood', key: '' });
   w.stats.forEach((stat, i) => {
     out.push({
-      kind: 'stat', stat, statIndex: i,
+      kind: 'stat', stat, statIndex: i, object: objects[i],
       duration: w.pace + (stat.kind === 'list' ? 1 : 0),
       accent: pal[i % pal.length], tone: i % pal.length,
       ground: i % 2 === 0 ? 'paper' : 'wood', key: '',
     });
   });
   out.push({ kind: 'outro', statIndex: -1, duration: w.pace + 1, accent: pal[0], tone: 0, ground: 'wood', key: '' });
-  for (const s of out) {
-    const { id: _id, ...stat } = s.stat ?? ({} as Stat);
-    s.key = JSON.stringify([theme, s.kind, s.accent, s.ground, stat,
-      s.kind === 'outro' ? [w.stats.length, w.stats.map(x => x.value)] : 0, s.kind === 'intro' ? w.owner : 0]);
-  }
+  for (const s of out) s.key = sceneKey(w, s);
   return out;
 }
 
@@ -73,20 +89,20 @@ export const DIMS: Record<Format, [number, number]> = { story: [1080, 1920], squ
 export interface Box { x: number; y: number; w: number; h: number }
 export interface Layout { W: number; H: number; obj: Box; text: Box; vAlign: 'top' | 'center' | 'bottom' }
 
+/** Where things may go. In stacked layouts the text decides its own height and the object takes the rest. */
 export function layoutFor(format: Format, kind: SlideKind, statKind?: StatKind): Layout {
   const [W, H] = DIMS[format];
   const list = kind === 'stat' && statKind === 'list';
   if (format === 'story') {
-    if (kind === 'intro') return { W, H, obj: { x: 0, y: 220, w: W, h: 900 }, text: { x: 96, y: 1150, w: 888, h: 600 }, vAlign: 'bottom' };
-    if (kind === 'outro') return { W, H, obj: { x: 0, y: 150, w: W, h: 600 }, text: { x: 96, y: 760, w: 888, h: 1000 }, vAlign: 'bottom' };
-    if (list) return { W, H, obj: { x: 0, y: 170, w: W, h: 700 }, text: { x: 96, y: 880, w: 888, h: 880 }, vAlign: 'bottom' };
-    return { W, H, obj: { x: 0, y: 200, w: W, h: 960 }, text: { x: 96, y: 1180, w: 888, h: 580 }, vAlign: 'bottom' };
+    if (kind === 'intro') return { W, H, obj: { x: 0, y: 150, w: W, h: 970 }, text: { x: 96, y: 1150, w: 888, h: 600 }, vAlign: 'bottom' };
+    if (kind === 'outro') return { W, H, obj: { x: 0, y: 120, w: W, h: 610 }, text: { x: 96, y: 760, w: 888, h: 1000 }, vAlign: 'bottom' };
+    if (list) return { W, H, obj: { x: 0, y: 120, w: W, h: 730 }, text: { x: 96, y: 880, w: 888, h: 880 }, vAlign: 'bottom' };
+    return { W, H, obj: { x: 0, y: 150, w: W, h: 1000 }, text: { x: 96, y: 1180, w: 888, h: 580 }, vAlign: 'bottom' };
   }
   if (format === 'square') {
-    if (kind === 'outro' || list) return { W, H, obj: { x: 600, y: 140, w: 440, h: 800 }, text: { x: 84, y: 90, w: 540, h: 900 }, vAlign: 'center' };
+    if (kind === 'outro' || list) return { W, H, obj: { x: 620, y: 140, w: 420, h: 800 }, text: { x: 84, y: 90, w: 520, h: 900 }, vAlign: 'center' };
     return { W, H, obj: { x: 0, y: 50, w: W, h: 540 }, text: { x: 90, y: 590, w: 900, h: 420 }, vAlign: 'bottom' };
   }
   return { W, H, obj: { x: 980, y: 80, w: 860, h: 920 }, text: { x: 140, y: 110, w: 800, h: 860 }, vAlign: 'center' };
 }
 
-export type { Style };
