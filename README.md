@@ -8,13 +8,18 @@ Make a Wrapped-style recap of anything. Type in your own stats, pick a style, an
 ## What it does
 
 - **Editor.** A cover (title, subtitle, who it's for, period), up to twelve stats, and a closing line. Each stat is one of four types:
-  - **Number**: counts up from zero. Prefixes and suffixes like \`$\`, \`k\` or commas are kept.
+  - **Number**: counts up from zero. Prefixes and suffixes like `$`, `k` or commas are kept.
   - **Percentage**: fills a ring (Modern) or a brass gauge (Classic).
   - **Top list**: up to five ranked items, drawn as bars (Modern) or leather-bound books (Classic).
   - **Word**: a word or short phrase, on a floating pill (Modern) or a wax seal stamped with its first letter (Classic).
 - **Two styles.**
   - **Modern** takes after Packwise: Apple-system dark, Inter, glossy rounded blocks in the system palette with soft studio light.
   - **Classic** is a mahogany-and-parchment study: Cormorant Garamond and EB Garamond, brass coins and instruments, Roman numerals and ledger leaders.
+- **Colour themes.** Pick one from the colour button next to the style switch.
+  - **Modern**: Original (the Packwise blue), Christmas, New Year's Eve, Valentine's Day, Lunar New Year, Halloween and Autumn. Each recolours the studio and the 3D objects, sets their finish (gloss, satin or polished metal, with gold ribbons where it fits), and adds a drifting atmosphere: snow, gold and silver confetti, hearts, paper lanterns, embers or falling leaves.
+  - **Custom (Modern)**: choose a main colour, a second colour and a background from curated swatches, any colour, or a hex code. The slide palette is derived from the two colours, and text and accent numbers adjust automatically to stay readable, including on light backgrounds.
+  - **Classic**: Original, Christmas (green-lacquered wood, crimson wax and leather), New Year's Eve (ebony and silver), Valentine's Day (rosewood) and Lunar New Year (cinnabar lacquer and gold).
+  - The theme is saved with the wrap: in local storage, in downloaded JSON (`theme` and `custom`), and in share links.
 - **Three formats**: Story 9:16 (1080 × 1920), Square 1:1 (1080 × 1080) and Wide 16:9 (1920 × 1080).
 - **Live preview** with a scrubber. Selecting a stat jumps the preview to its slide.
 - **Full-screen deck**: tap or click the right side for the next slide and the left to go back, hold to pause, swipe, or use the arrow keys and space.
@@ -25,26 +30,28 @@ Make a Wrapped-style recap of anything. Type in your own stats, pick a style, an
 
 ### CSV format
 
-A header row with \`label\` and \`value\` columns. \`unit\`, \`caption\`, \`kind\` (\`number\`, \`percent\`, \`list\` or \`word\`) and \`items\` are optional. Items look like \`Name=12|Other=9\`, and a row with items becomes a top list.
+A header row with `label` and `value` columns. `unit`, `caption`, `kind` (`number`, `percent`, `list` or `word`) and `items` are optional. Items look like `Name=12|Other=9`, and a row with items becomes a top list.
 
-\`\`\`csv
+```csv
 label,value,unit,caption,kind,items
 Minutes listened,"48,213",min,That is 33 full days of music.,,
 Songs you finished,87,%,You rarely skip.,percent,
 Top artists,,,,list,Fred again..=1204|Bonobo=981|Jamie xx=760
 Your listening mood,Nocturnal,,Your peak hour was 1 AM.,word,
-\`\`\`
+```
 
 ## How it works
 
-One renderer (\`src/render/Renderer.ts\`) draws every frame into a single 2D canvas in three layers: a painted background, the 3D object from an offscreen Three.js canvas, then the type. The live preview, the full-screen deck, the PNG export and the video encoder all call the same \`renderSlide(index, time)\`, and every animation is a pure function of time. What you scrub is exactly what gets encoded, and export doesn't depend on how fast the machine is.
+One renderer (`src/render/Renderer.ts`) draws every frame into a single 2D canvas in three layers: a painted background, the 3D object from an offscreen Three.js canvas, then the type. The live preview, the full-screen deck, the PNG export and the video encoder all call the same `renderSlide(index, time)`, and every animation is a pure function of time. What you scrub is exactly what gets encoded, and export doesn't depend on how fast the machine is.
 
-- \`src/model.ts\`: the wrap data model, examples, value parsing, CSV and JSON import, share-link encoding.
-- \`src/render/timeline.ts\`: slide list, durations, easing, per-format layouts.
-- \`src/render/scenes.ts\`: the twelve 3D scenes (six per style), built from primitives with procedural textures. There are no model or texture downloads.
-- \`src/render/paint.ts\`: backgrounds, paper and wood textures, and the typography for both styles.
-- \`src/export.ts\`: WebCodecs + mp4-muxer / webm-muxer video, the MediaRecorder fallback, PNG zip.
-- \`src/ui/\`: React editor, preview stage, full-screen player, export sheet.
+- `src/model.ts`: the wrap data model, examples, value parsing, CSV and JSON import, share-link encoding.
+- `src/render/timeline.ts`: slide list, durations, easing, per-format layouts.
+- `src/render/scenes.ts`: the twelve 3D scenes (six per style), built from primitives with procedural textures. There are no model or texture downloads.
+- `src/theme.ts`: colour presets, custom-colour palette and contrast maths.
+- `src/render/ambient.ts`: the seasonal atmosphere layer, rendered in its own scene so it drifts across slide changes.
+- `src/render/paint.ts`: backgrounds, paper and wood textures, and the typography for both styles.
+- `src/export.ts`: WebCodecs + mp4-muxer / webm-muxer video, the MediaRecorder fallback, PNG zip.
+- `src/ui/`: React editor, preview stage, full-screen player, export sheet.
 
 ## Run it
 

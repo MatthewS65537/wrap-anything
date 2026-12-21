@@ -4,6 +4,8 @@ import { download } from './export';
 import { ensureFonts } from './render/paint';
 import { Editor } from './ui/Editor';
 import { ExportDialog } from './ui/ExportDialog';
+import { ThemePicker } from './ui/ThemePicker';
+import { chromeVars } from './theme';
 import { Player } from './ui/Player';
 import { Stage } from './ui/Stage';
 import { IconDownload, IconFilm, IconLink, IconPlay, IconUpload } from './ui/icons';
@@ -80,7 +82,7 @@ export function App() {
   }
 
   return (
-    <div className="app" data-style={wrap.style}>
+    <div className="app" data-style={wrap.style} style={chromeVars(wrap) as React.CSSProperties}>
       <header className="topbar">
         <h1 className="brand">
           <svg viewBox="0 0 32 32" aria-hidden="true"><rect className="brand-box" x="3" y="11" width="26" height="18" rx="4" /><rect className="brand-box" x="1.5" y="5.5" width="29" height="7" rx="3" /><rect className="brand-ribbon" x="14" y="5.5" width="4" height="23.5" /></svg>
@@ -93,6 +95,7 @@ export function App() {
             </button>
           ))}
         </div>
+        <ThemePicker wrap={wrap} onChange={patch => setWrap(w => ({ ...w, ...patch }))} />
         <label className="select">
           <span className="visually-hidden">Format</span>
           <select value={wrap.format} onChange={e => set('format', e.target.value as Format)}>

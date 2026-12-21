@@ -1,4 +1,5 @@
 import type { Format, Stat, StatKind, Style, Wrap } from '../model';
+import { modernTheme, themeOf } from '../theme';
 
 export const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 export const seg = (t: number, a: number, b: number) => clamp((t - a) / (b - a));
@@ -14,8 +15,6 @@ export const easeOutBack = (p: number) => {
 export const drop = (p: number) => (p < 0.72 ? (p / 0.72) ** 2 : 1 - 0.06 * Math.sin((Math.PI * (p - 0.72)) / 0.28));
 export const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
 
-export const MODERN_COLORS = ['#0a84ff', '#ff9f0a', '#bf5af2', '#30d158', '#ff375f', '#64d2ff', '#ffd60a'];
-
 export type SlideKind = 'intro' | 'stat' | 'outro';
 
 export interface Slide {
@@ -24,6 +23,8 @@ export interface Slide {
   statIndex: number;
   duration: number;
   accent: string;
+  /** Position of the accent in the theme palette, so neighbours can follow it. */
+  tone: number;
   /** Classic only: which ground the slide sits on. */
   ground: 'paper' | 'wood';
   key: string;
@@ -31,20 +32,21 @@ export interface Slide {
 
 export function buildSlides(w: Wrap): Slide[] {
   const out: Slide[] = [];
-  const base = { style: w.style };
-  out.push({ kind: 'intro', statIndex: -1, duration: w.pace, accent: MODERN_COLORS[0], ground: 'wood', key: '' });
+  const theme = themeOf(w).key;
+  const pal = modernTheme(w).palette;
+  out.push({ kind: 'intro', statIndex: -1, duration: w.pace, accent: pal[0], tone: 0, ground: 'wood', key: '' });
   w.stats.forEach((stat, i) => {
     out.push({
       kind: 'stat', stat, statIndex: i,
       duration: w.pace + (stat.kind === 'list' ? 1 : 0),
-      accent: MODERN_COLORS[i % MODERN_COLORS.length],
+      accent: pal[i % pal.length], tone: i % pal.length,
       ground: i % 2 === 0 ? 'paper' : 'wood', key: '',
     });
   });
-  out.push({ kind: 'outro', statIndex: -1, duration: w.pace + 1, accent: MODERN_COLORS[0], ground: 'wood', key: '' });
+  out.push({ kind: 'outro', statIndex: -1, duration: w.pace + 1, accent: pal[0], tone: 0, ground: 'wood', key: '' });
   for (const s of out) {
     const { id: _id, ...stat } = s.stat ?? ({} as Stat);
-    s.key = JSON.stringify([base.style, s.kind, s.accent, s.ground, stat,
+    s.key = JSON.stringify([theme, s.kind, s.accent, s.ground, stat,
       s.kind === 'outro' ? [w.stats.length, w.stats.map(x => x.value)] : 0, s.kind === 'intro' ? w.owner : 0]);
   }
   return out;

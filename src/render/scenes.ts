@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { magnitude, percentOf, type Wrap } from '../model';
 import { FONT, woodGrain } from './paint';
-import { clamp, drop, easeInOutCubic, easeOutBack, easeOutCubic, lerp, MODERN_COLORS, seg, type Slide } from './timeline';
+import { classicTheme, mix, modernTheme, type ClassicTheme, type Finish, type ModernTheme } from '../theme';
+import { clamp, drop, easeInOutCubic, easeOutBack, easeOutCubic, lerp, seg, type Slide } from './timeline';
 
 export interface Built {
   root: THREE.Group;
@@ -22,8 +23,19 @@ class Bag {
   dispose() { this.items.forEach(i => i.dispose()); this.items = []; }
 }
 
-const glossy = (bag: Bag, color: string | THREE.Color, roughness = 0.38) =>
-  bag.add(new THREE.MeshPhysicalMaterial({ color, roughness, clearcoat: 0.35, clearcoatRoughness: 0.4 }));
+const glossy = (bag: Bag, color: string | THREE.Color, roughness = 0.38, finish: Finish = 'gloss') =>
+  bag.add(finish === 'metal'
+    ? new THREE.MeshPhysicalMaterial({ color, roughness: roughness * 0.62, metalness: 0.88, clearcoat: 0.5, clearcoatRoughness: 0.2 })
+    : finish === 'satin'
+      ? new THREE.MeshPhysicalMaterial({ color, roughness: roughness + 0.16, clearcoat: 0.12, clearcoatRoughness: 0.6, sheen: 0.4, sheenColor: '#ffffff', sheenRoughness: 0.5 })
+      : new THREE.MeshPhysicalMaterial({ color, roughness, clearcoat: 0.35, clearcoatRoughness: 0.4 }));
+
+/** Ribbons and orbiting dots: polished metal on festive themes, soft plastic otherwise. */
+const trimMat = (bag: Bag, th: ModernTheme, roughness = 0.45) =>
+  th.trimMetal
+    ? bag.add(new THREE.MeshStandardMaterial({ color: th.trim, metalness: 1, roughness: 0.24 }))
+    : glossy(bag, th.trim, roughness);
+const plateMat = (bag: Bag, th: ModernTheme, roughness = 0.85) => bag.add(new THREE.MeshStandardMaterial({ color: th.plate, roughness }));
 
 function mesh(geo: THREE.BufferGeometry, mat: THREE.Material | THREE.Material[], shadow = true) {
   const m = new THREE.Mesh(geo, mat);
@@ -51,31 +63,34 @@ function listHeights(slide: Slide, min: number, span: number) {
   return items.map((_, i) => (max > 0 ? min + span * (mags[i] / max) : min + span * (1 - i * 0.17)));
 }
 
-let woodTex: THREE.CanvasTexture | null = null;
-function woodTexture() {
-  if (woodTex) return woodTex;
-  woodTex = new THREE.CanvasTexture(woodGrain());
-  woodTex.colorSpace = THREE.SRGBColorSpace;
-  woodTex.wrapS = woodTex.wrapT = THREE.RepeatWrapping;
-  woodTex.anisotropy = 8;
-  return woodTex;
+const woodTex = new Map<string, THREE.CanvasTexture>();
+function woodTexture(C: ClassicTheme) {
+  const key = C.wood.join() + C.streak;
+  let tex = woodTex.get(key);
+  if (tex) return tex;
+  tex = new THREE.CanvasTexture(woodGrain(C));
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 8;
+  woodTex.set(key, tex);
+  return tex;
 }
 
-const brassMat = (bag: Bag, rough = 0.28) => bag.add(new THREE.MeshStandardMaterial({ color: '#d1a75a', metalness: 1, roughness: rough }));
-const woodMat = (bag: Bag, rotate = false) => {
-  const tex = woodTexture().clone();
+const brassMat = (bag: Bag, C: ClassicTheme, rough = 0.28) => bag.add(new THREE.MeshStandardMaterial({ color: C.metal3D, metalness: 1, roughness: rough }));
+const woodMat = (bag: Bag, C: ClassicTheme, rotate = false) => {
+  const tex = woodTexture(C).clone();
   tex.needsUpdate = true;
   if (rotate) { tex.center.set(0.5, 0.5); tex.rotation = Math.PI / 2; }
   bag.add(tex);
-  return bag.add(new THREE.MeshStandardMaterial({ map: tex, color: '#d08a6a', roughness: 0.42, metalness: 0 }));
+  return bag.add(new THREE.MeshStandardMaterial({ map: tex, color: C.woodTint, roughness: 0.42, metalness: 0 }));
 };
 
 // ================= modern =================
 
-function modernIntro(): Built {
+function modernIntro(th: ModernTheme): Built {
   const bag = new Bag(), root = new THREE.Group(), pkg = new THREE.Group();
-  const body = mesh(bag.add(new RoundedBoxGeometry(1.7, 1.25, 1.7, 4, 0.14)), glossy(bag, '#0a84ff'));
-  const ribbonMat = glossy(bag, '#f5f5f7', 0.5);
+  const body = mesh(bag.add(new RoundedBoxGeometry(1.7, 1.25, 1.7, 4, 0.14)), glossy(bag, th.palette[0], 0.38, th.finish));
+  const ribbonMat = trimMat(bag, th, 0.5);
   const rA = mesh(bag.add(new RoundedBoxGeometry(1.75, 1.29, 0.28, 3, 0.06)), ribbonMat);
   const rB = rA.clone(); rB.rotation.y = Math.PI / 2;
   const loopGeo = bag.add(new THREE.TorusGeometry(0.3, 0.08, 20, 64));
@@ -106,12 +121,12 @@ function modernIntro(): Built {
 
 const PACK_ORDER = [4, 0, 2, 6, 8, 1, 3, 5, 7];
 
-function modernBlocks(slide: Slide): Built {
+function modernBlocks(slide: Slide, th: ModernTheme): Built {
   const bag = new Bag(), root = new THREE.Group(), stack = new THREE.Group();
   const n = valueCount(slide.stat!.value, 4, 14, 2.3);
   const geo = bag.add(new RoundedBoxGeometry(0.62, 0.62, 0.62, 4, 0.1));
-  const tones = [0, 0.1, -0.07, 0.18, 0.04].map(d => glossy(bag, tone(slide.accent, d)));
-  const plate = mesh(bag.add(new RoundedBoxGeometry(2.5, 0.1, 2.5, 3, 0.05)), bag.add(new THREE.MeshStandardMaterial({ color: '#2c2c30', roughness: 0.85 })), false);
+  const tones = [0, 0.1, -0.07, 0.18, 0.04].map(d => glossy(bag, tone(slide.accent, d), 0.38, th.finish));
+  const plate = mesh(bag.add(new RoundedBoxGeometry(2.5, 0.1, 2.5, 3, 0.05)), plateMat(bag, th), false);
   plate.position.y = GROUND_Y + 0.05;
   stack.add(plate);
   const blocks = Array.from({ length: n }, (_, i) => {
@@ -157,15 +172,15 @@ function arcRing(bag: Bag, mat: THREE.Material, radius: number, tube: number) {
   return { group, set, dispose: () => ring?.geometry.dispose() };
 }
 
-function modernRing(slide: Slide): Built {
+function modernRing(slide: Slide, th: ModernTheme): Built {
   const bag = new Bag(), root = new THREE.Group(), tilt = new THREE.Group();
   const pct = percentOf(slide.stat!);
-  const base = mesh(bag.add(new THREE.TorusGeometry(1.0, 0.2, 24, 128)), bag.add(new THREE.MeshStandardMaterial({ color: '#2c2c30', roughness: 0.6 })));
-  const arc = arcRing(bag, glossy(bag, slide.accent, 0.3), 1.0, 0.205);
+  const base = mesh(bag.add(new THREE.TorusGeometry(1.0, 0.2, 24, 128)), plateMat(bag, th, 0.6));
+  const arc = arcRing(bag, glossy(bag, slide.accent, 0.3, th.finish), 1.0, 0.205);
   bag.add(arc);
   arc.group.rotation.z = Math.PI / 2;
   arc.group.scale.x = -1;
-  const dot = mesh(bag.add(new THREE.SphereGeometry(0.22, 32, 16)), glossy(bag, '#f5f5f7', 0.4));
+  const dot = mesh(bag.add(new THREE.SphereGeometry(0.22, 32, 16)), trimMat(bag, th, 0.4));
   tilt.add(base, arc.group, dot);
   tilt.rotation.x = -1.05;
   root.add(tilt);
@@ -184,18 +199,18 @@ function modernRing(slide: Slide): Built {
   };
 }
 
-function modernBars(slide: Slide): Built {
+function modernBars(slide: Slide, th: ModernTheme): Built {
   const bag = new Bag(), root = new THREE.Group(), set = new THREE.Group();
   const hs = listHeights(slide, 0.3, 1.9);
   const pitch = 0.62, width = (hs.length - 1) * pitch;
-  const plate = mesh(bag.add(new RoundedBoxGeometry(width + 0.95, 0.1, 1.1, 3, 0.05)), bag.add(new THREE.MeshStandardMaterial({ color: '#2c2c30', roughness: 0.85 })), false);
+  const plate = mesh(bag.add(new RoundedBoxGeometry(width + 0.95, 0.1, 1.1, 3, 0.05)), plateMat(bag, th), false);
   plate.position.y = GROUND_Y + 0.05;
   set.add(plate);
-  const start = MODERN_COLORS.indexOf(slide.accent);
+  const pal = th.palette;
   const bars = hs.map((h, i) => {
     const g = bag.add(new RoundedBoxGeometry(0.44, h, 0.44, 4, 0.08));
     g.translate(0, h / 2, 0);
-    const m = mesh(g, glossy(bag, MODERN_COLORS[(start + i) % MODERN_COLORS.length]));
+    const m = mesh(g, glossy(bag, pal[(slide.tone + i) % pal.length], 0.38, th.finish));
     m.position.set(-width / 2 + i * pitch, GROUND_Y + 0.1, 0);
     set.add(m);
     return m;
@@ -215,15 +230,15 @@ function modernBars(slide: Slide): Built {
   };
 }
 
-function modernPill(slide: Slide): Built {
+function modernPill(slide: Slide, th: ModernTheme): Built {
   const bag = new Bag(), root = new THREE.Group(), pill = new THREE.Group();
-  const body = mesh(bag.add(new THREE.CapsuleGeometry(0.5, 1.05, 16, 48)), glossy(bag, slide.accent, 0.3));
+  const body = mesh(bag.add(new THREE.CapsuleGeometry(0.5, 1.05, 16, 48)), glossy(bag, slide.accent, 0.3, th.finish));
   pill.add(body);
   pill.rotation.z = 0.95;
-  const next = MODERN_COLORS[(MODERN_COLORS.indexOf(slide.accent) + 2) % MODERN_COLORS.length];
+  const next = th.palette[(slide.tone + 2) % th.palette.length];
   const moons = [
-    { m: mesh(bag.add(new THREE.SphereGeometry(0.17, 32, 16)), glossy(bag, '#f5f5f7')), r: 1.35, speed: 0.9, phase: 0, tilt: 0.35 },
-    { m: mesh(bag.add(new THREE.SphereGeometry(0.11, 32, 16)), glossy(bag, next)), r: 1.15, speed: -1.25, phase: 2.2, tilt: -0.5 },
+    { m: mesh(bag.add(new THREE.SphereGeometry(0.17, 32, 16)), trimMat(bag, th, 0.38)), r: 1.35, speed: 0.9, phase: 0, tilt: 0.35 },
+    { m: mesh(bag.add(new THREE.SphereGeometry(0.11, 32, 16)), glossy(bag, next, 0.38, th.finish)), r: 1.15, speed: -1.25, phase: 2.2, tilt: -0.5 },
   ];
   root.add(pill, ...moons.map(o => o.m));
   return {
@@ -248,16 +263,16 @@ const CRATE_SLOTS: { p: [number, number]; s: [number, number, number]; base?: nu
   { p: [-0.92, 0.44], s: [0.66, 0.5, 0.66], base: 0.56 }, { p: [0.04, 0.42], s: [0.7, 0.46, 0.6], base: 0.7 }, { p: [0.98, -0.44], s: [0.56, 0.42, 0.56], base: 0.62 },
 ];
 
-function modernCrate(wrap: Wrap): Built {
+function modernCrate(wrap: Wrap, th: ModernTheme): Built {
   const bag = new Bag(), root = new THREE.Group(), crate = new THREE.Group();
-  const plate = mesh(bag.add(new RoundedBoxGeometry(3.05, 0.12, 2.15, 3, 0.06)), bag.add(new THREE.MeshStandardMaterial({ color: '#2c2c30', roughness: 0.85 })), false);
+  const plate = mesh(bag.add(new RoundedBoxGeometry(3.05, 0.12, 2.15, 3, 0.06)), plateMat(bag, th), false);
   plate.position.y = GROUND_Y + 0.06;
-  const edge = new THREE.LineSegments(bag.add(new THREE.EdgesGeometry(bag.add(new THREE.BoxGeometry(3.05, 1.35, 2.15)))), bag.add(new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.16 })));
+  const edge = new THREE.LineSegments(bag.add(new THREE.EdgesGeometry(bag.add(new THREE.BoxGeometry(3.05, 1.35, 2.15)))), bag.add(new THREE.LineBasicMaterial({ color: th.light ? '#000000' : '#ffffff', transparent: true, opacity: 0.16 })));
   edge.position.y = GROUND_Y + 0.12 + 0.675;
   crate.add(plate, edge);
   const count = Math.min(9, Math.max(6, wrap.stats.length));
   const boxes = CRATE_SLOTS.slice(0, count).map((slot, i) => {
-    const m = mesh(bag.add(new RoundedBoxGeometry(...slot.s, 4, 0.08)), glossy(bag, MODERN_COLORS[i % MODERN_COLORS.length]));
+    const m = mesh(bag.add(new RoundedBoxGeometry(...slot.s, 4, 0.08)), glossy(bag, th.palette[i % th.palette.length], 0.38, th.finish));
     const home = new THREE.Vector3(slot.p[0], GROUND_Y + 0.12 + (slot.base ?? 0) + slot.s[1] / 2, slot.p[1]);
     crate.add(m);
     return { m, home, delay: 0.15 + i * 0.12 };
@@ -280,9 +295,9 @@ function modernCrate(wrap: Wrap): Built {
 
 // ================= classic =================
 
-function classicIntro(): Built {
+function classicIntro(C: ClassicTheme): Built {
   const bag = new Bag(), root = new THREE.Group(), box = new THREE.Group();
-  const wood = woodMat(bag, true), brass = brassMat(bag);
+  const wood = woodMat(bag, C, true), brass = brassMat(bag, C);
   const bodyH = 0.9;
   const body = mesh(bag.add(new RoundedBoxGeometry(2.0, bodyH, 1.4, 3, 0.05)), wood);
   body.position.y = bodyH / 2;
@@ -324,11 +339,11 @@ function coinGeometry() {
   return new THREE.LatheGeometry(pts, 72);
 }
 
-function classicCoins(slide: Slide): Built {
+function classicCoins(slide: Slide, C: ClassicTheme): Built {
   const bag = new Bag(), root = new THREE.Group(), set = new THREE.Group();
   const n = valueCount(slide.stat!.value, 6, 21, 3.2);
   const geo = bag.add(coinGeometry());
-  const mats = [brassMat(bag, 0.26), brassMat(bag, 0.34)];
+  const mats = [brassMat(bag, C, 0.26), brassMat(bag, C, 0.34)];
   const stacks: [number, number, number][] = [[-0.62, 0.05, 0.5], [0.58, -0.22, 0.3], [0.08, 0.72, 0.2]];
   const coins: { m: THREE.Mesh; home: THREE.Vector3; delay: number }[] = [];
   let k = 0;
@@ -358,11 +373,11 @@ function classicCoins(slide: Slide): Built {
   };
 }
 
-function classicGauge(slide: Slide): Built {
+function classicGauge(slide: Slide, C: ClassicTheme): Built {
   const bag = new Bag(), root = new THREE.Group(), dial = new THREE.Group();
   const pct = percentOf(slide.stat!);
-  const brass = brassMat(bag);
-  const base = mesh(bag.add(new THREE.CylinderGeometry(1.3, 1.34, 0.16, 96)), woodMat(bag));
+  const brass = brassMat(bag, C);
+  const base = mesh(bag.add(new THREE.CylinderGeometry(1.3, 1.34, 0.16, 96)), woodMat(bag, C));
   const bezel = mesh(bag.add(new THREE.TorusGeometry(1.22, 0.05, 16, 128)), brass);
   bezel.rotation.x = -Math.PI / 2; bezel.position.y = 0.085;
   const face = mesh(bag.add(new THREE.CylinderGeometry(1.18, 1.18, 0.02, 96)), bag.add(new THREE.MeshStandardMaterial({ color: '#ecdcb9', roughness: 0.92 })));
@@ -388,7 +403,7 @@ function classicGauge(slide: Slide): Built {
   needlePivot.position.y = 0.16;
   const needleGeo = bag.add(new THREE.BoxGeometry(0.035, 0.025, 0.86));
   needleGeo.translate(0, 0, -0.38);
-  const needle = mesh(needleGeo, bag.add(new THREE.MeshPhysicalMaterial({ color: '#6e1f1a', roughness: 0.35, clearcoat: 0.6 })));
+  const needle = mesh(needleGeo, bag.add(new THREE.MeshPhysicalMaterial({ color: C.wax, roughness: 0.35, clearcoat: 0.6 })));
   const cap = mesh(bag.add(new THREE.SphereGeometry(0.08, 24, 12)), brass);
   needlePivot.add(needle, cap);
   dial.add(arc.group, needlePivot);
@@ -407,19 +422,17 @@ function classicGauge(slide: Slide): Built {
   };
 }
 
-const LEATHER = ['#5e1a17', '#1f3b2c', '#1d2840', '#7a4a26', '#241713'];
-
-function classicBooks(slide: Slide): Built {
+function classicBooks(slide: Slide, C: ClassicTheme): Built {
   const bag = new Bag(), root = new THREE.Group(), shelf = new THREE.Group();
   const hs = listHeights(slide, 0.95, 1.15);
   const pitch = 0.4, width = (hs.length - 1) * pitch;
-  const plank = mesh(bag.add(new RoundedBoxGeometry(width + 1.2, 0.14, 1.05, 3, 0.03)), woodMat(bag, true));
+  const plank = mesh(bag.add(new RoundedBoxGeometry(width + 1.2, 0.14, 1.05, 3, 0.03)), woodMat(bag, C, true));
   plank.position.y = GROUND_Y + 0.07;
   shelf.add(plank);
-  const brass = brassMat(bag, 0.3);
+  const brass = brassMat(bag, C, 0.3);
   const books = hs.map((h, i) => {
     const g = new THREE.Group();
-    const leather = bag.add(new THREE.MeshStandardMaterial({ color: LEATHER[i % LEATHER.length], roughness: 0.62 }));
+    const leather = bag.add(new THREE.MeshStandardMaterial({ color: C.leather[i % C.leather.length], roughness: 0.62 }));
     const spine = mesh(bag.add(new RoundedBoxGeometry(0.34, h, 0.82, 3, 0.035)), leather);
     spine.position.y = h / 2;
     const bandGeo = bag.add(new THREE.BoxGeometry(0.352, 0.035, 0.832));
@@ -473,7 +486,7 @@ function monogramTexture(letter: string) {
   return tex;
 }
 
-function classicSeal(slide: Slide): Built {
+function classicSeal(slide: Slide, C: ClassicTheme): Built {
   const bag = new Bag(), root = new THREE.Group(), seal = new THREE.Group();
   const geo = bag.add(new THREE.CylinderGeometry(1, 1, 0.24, 160, 2));
   const pos = geo.attributes.position;
@@ -487,11 +500,11 @@ function classicSeal(slide: Slide): Built {
   geo.computeVertexNormals();
   const letter = (slide.stat!.value.trim().charAt(0) || '·').toUpperCase();
   const bump = bag.add(monogramTexture(letter));
-  const wax = bag.add(new THREE.MeshPhysicalMaterial({ color: '#7b1c17', roughness: 0.34, clearcoat: 0.55, clearcoatRoughness: 0.35 }));
-  const face = bag.add(new THREE.MeshPhysicalMaterial({ color: '#7b1c17', roughness: 0.34, clearcoat: 0.55, clearcoatRoughness: 0.35, bumpMap: bump, bumpScale: 6 }));
+  const wax = bag.add(new THREE.MeshPhysicalMaterial({ color: C.wax, roughness: 0.34, clearcoat: 0.55, clearcoatRoughness: 0.35 }));
+  const face = bag.add(new THREE.MeshPhysicalMaterial({ color: C.wax, roughness: 0.34, clearcoat: 0.55, clearcoatRoughness: 0.35, bumpMap: bump, bumpScale: 6 }));
   const disc = mesh(geo, [wax, face, wax]);
   disc.rotation.x = Math.PI / 2;
-  const silk = bag.add(new THREE.MeshStandardMaterial({ color: '#cdb27a', roughness: 0.45, metalness: 0.25 }));
+  const silk = bag.add(new THREE.MeshStandardMaterial({ color: mix(C.brassLight, C.brass, 0.5), roughness: 0.45, metalness: 0.25 }));
   const tails = [-1, 1].map(s => {
     const tail = mesh(bag.add(new THREE.BoxGeometry(0.34, 1.45, 0.03)), silk);
     tail.position.set(s * 0.32, -0.85, -0.16);
@@ -512,9 +525,9 @@ function classicSeal(slide: Slide): Built {
   };
 }
 
-function classicTrophy(): Built {
+function classicTrophy(C: ClassicTheme): Built {
   const bag = new Bag(), root = new THREE.Group(), cup = new THREE.Group();
-  const brass = brassMat(bag, 0.22);
+  const brass = brassMat(bag, C, 0.22);
   const pts = [[0, 0], [0.5, 0], [0.5, 0.06], [0.42, 0.1], [0.2, 0.16], [0.11, 0.3], [0.09, 0.55], [0.13, 0.68], [0.3, 0.78], [0.54, 0.96], [0.66, 1.2], [0.7, 1.5], [0.67, 1.52], [0.62, 1.25], [0.5, 1.02], [0.2, 0.92], [0, 0.9]]
     .map(([x, y]) => new THREE.Vector2(x, y));
   const body = mesh(bag.add(new THREE.LatheGeometry(pts, 96)), brass);
@@ -525,7 +538,7 @@ function classicTrophy(): Built {
     h.rotation.z = s > 0 ? -Math.PI * 0.55 : Math.PI * 0.4 + Math.PI;
     return h;
   });
-  const plinth = mesh(bag.add(new RoundedBoxGeometry(1.3, 0.42, 1.3, 3, 0.04)), woodMat(bag, true));
+  const plinth = mesh(bag.add(new RoundedBoxGeometry(1.3, 0.42, 1.3, 3, 0.04)), woodMat(bag, C, true));
   plinth.position.y = 0.21;
   const plaque = mesh(bag.add(new RoundedBoxGeometry(0.7, 0.18, 0.02, 2, 0.008)), brass);
   plaque.position.set(0, 0.21, 0.655);
@@ -544,13 +557,24 @@ function classicTrophy(): Built {
 }
 
 export function buildScene(wrap: Wrap, slide: Slide): Built {
-  const modern = wrap.style === 'modern';
-  if (slide.kind === 'intro') return modern ? modernIntro() : classicIntro();
-  if (slide.kind === 'outro') return modern ? modernCrate(wrap) : classicTrophy();
+  if (wrap.style === 'modern') {
+    const th = modernTheme(wrap);
+    if (slide.kind === 'intro') return modernIntro(th);
+    if (slide.kind === 'outro') return modernCrate(wrap, th);
+    switch (slide.stat!.kind) {
+      case 'percent': return modernRing(slide, th);
+      case 'list': return modernBars(slide, th);
+      case 'word': return modernPill(slide, th);
+      default: return modernBlocks(slide, th);
+    }
+  }
+  const C = classicTheme(wrap);
+  if (slide.kind === 'intro') return classicIntro(C);
+  if (slide.kind === 'outro') return classicTrophy(C);
   switch (slide.stat!.kind) {
-    case 'percent': return modern ? modernRing(slide) : classicGauge(slide);
-    case 'list': return modern ? modernBars(slide) : classicBooks(slide);
-    case 'word': return modern ? modernPill(slide) : classicSeal(slide);
-    default: return modern ? modernBlocks(slide) : classicCoins(slide);
+    case 'percent': return classicGauge(slide, C);
+    case 'list': return classicBooks(slide, C);
+    case 'word': return classicSeal(slide, C);
+    default: return classicCoins(slide, C);
   }
 }

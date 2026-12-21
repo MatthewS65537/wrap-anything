@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { Wrap } from '../model';
+import { themeOf } from '../theme';
+import { AmbientLayer } from './ambient';
 import { contentAlpha, paintBackground, paintClassicFrame, paintText } from './paint';
 import { buildScene, GROUND_Y, type Built } from './scenes';
-import { buildSlides, DIMS, layoutFor, locate, seg, totalDuration, type Layout, type Slide } from './timeline';
+import { buildSlides, DIMS, layoutFor, locate, seg, startOf, totalDuration, type Layout, type Slide } from './timeline';
 
 /**
  * Draws one frame of a wrap into a 2D canvas: background, then the 3D object (rendered by an
@@ -22,8 +24,12 @@ export class WrapRenderer {
   private env: THREE.Texture;
   private cache = new Map<string, Built>();
   private bgCache = new Map<string, HTMLCanvasElement>();
+  private maskCache = new Map<string, HTMLCanvasElement>();
   private current: Built | null = null;
   private wrap: Wrap | null = null;
+  private themeKey = '';
+  private ambient: AmbientLayer;
+  private starts: number[] = [];
   slides: Slide[] = [];
   duration = 0;
   private pxW = 1;
@@ -57,29 +63,36 @@ export class WrapRenderer {
     this.ground.position.y = GROUND_Y;
     this.ground.receiveShadow = true;
     this.scene.add(this.hemi, this.key, this.ground);
+    this.ambient = new AmbientLayer(this.env);
   }
 
   setWrap(wrap: Wrap) {
-    const styleChanged = this.wrap?.style !== wrap.style;
+    const theme = themeOf(wrap);
+    const styleChanged = this.themeKey !== theme.key;
+    this.themeKey = theme.key;
     this.wrap = wrap;
     this.slides = buildSlides(wrap);
     this.duration = totalDuration(this.slides);
+    this.starts = this.slides.map((_, i) => startOf(this.slides, i));
+    this.ambient.set(theme.ambient, theme.ambientColors);
     const keep = new Set(this.slides.map(s => s.key));
     for (const [k, b] of this.cache) if (!keep.has(k)) { if (this.current === b) this.detach(); b.dispose(); this.cache.delete(k); }
     if (styleChanged) this.applyStyle();
   }
 
   private applyStyle() {
-    const classic = this.wrap!.style === 'classic';
+    const theme = themeOf(this.wrap!);
+    const classic = theme.kind === 'classic';
+    const light = theme.kind === 'modern' && theme.light;
     this.hemi.color.set(classic ? '#fff0d4' : '#ffffff');
-    this.hemi.groundColor.set(classic ? '#3a160c' : '#202024');
+    this.hemi.groundColor.set(classic ? '#3a160c' : theme.plate);
     this.hemi.intensity = classic ? 0.55 : 0.5;
     this.key.color.set(classic ? '#ffe3b8' : '#ffffff');
     this.key.intensity = classic ? 2.4 : 1.9;
     this.key.position.set(classic ? -3 : 3, 7, 4.5);
     this.scene.environmentIntensity = classic ? 0.9 : 0.6;
     this.ground.material.color.set(classic ? '#1e0a04' : '#000000');
-    this.ground.material.opacity = classic ? 0.42 : 0.5;
+    this.ground.material.opacity = classic ? 0.42 : light ? 0.24 : 0.5;
   }
 
   /** Output size in device pixels; the logical layout always uses the format's design size. */
@@ -131,6 +144,15 @@ export class WrapRenderer {
       ctx.drawImage(this.background(prev, layoutFor(wrap.format, prev.kind, prev.stat?.kind)), 0, 0);
       ctx.globalAlpha = 1;
     }
+    const onWood = (s: Slide) => (wrap.style === 'modern' || s.ground === 'wood' ? 1 : 0);
+    const atmosphere = prev && cross > 0 ? onWood(slide) * (1 - cross) + onWood(prev) * cross : onWood(slide);
+    if (this.ambient.active && atmosphere > 0) {
+      this.ambient.update(this.starts[index] + t, L.W / L.H, this.textMask(L));
+      this.gl.render(this.ambient.scene, this.ambient.camera);
+      ctx.globalAlpha = atmosphere;
+      ctx.drawImage(this.gl.domElement, 0, 0);
+      ctx.globalAlpha = 1;
+    }
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
 
     const alpha = contentAlpha(t, slide.duration, index === this.slides.length - 1);
@@ -147,17 +169,16 @@ export class WrapRenderer {
 
     paintText({ ctx, wrap, slide, slides: this.slides, L, t, alpha });
     if (wrap.style === 'classic') {
-      paintClassicFrame(ctx, L, slide.ground);
+      paintClassicFrame(ctx, wrap, L, slide.ground);
       if (prev && prev.ground !== slide.ground && cross > 0) {
-        ctx.save(); ctx.globalAlpha = cross; paintClassicFrame(ctx, L, prev.ground); ctx.restore();
+        ctx.save(); ctx.globalAlpha = cross; paintClassicFrame(ctx, wrap, L, prev.ground); ctx.restore();
       }
     }
   }
 
   /** Backgrounds are static per slide, so each is painted once per size and reused every frame. */
   private background(slide: Slide, L: Layout) {
-    const style = this.wrap!.style;
-    const key = [style, slide.accent, slide.ground, L.obj.x, L.obj.y, L.obj.w, L.obj.h, this.pxW, this.pxH].join('|');
+    const key = [this.themeKey, slide.accent, slide.ground, L.obj.x, L.obj.y, L.obj.w, L.obj.h, this.pxW, this.pxH].join('|');
     let c = this.bgCache.get(key);
     if (!c) {
       if (this.bgCache.size > 24) this.bgCache.clear();
@@ -165,8 +186,28 @@ export class WrapRenderer {
       c.width = this.pxW; c.height = this.pxH;
       const g = c.getContext('2d')!;
       g.setTransform(this.pxW / L.W, 0, 0, this.pxW / L.W, 0, 0);
-      paintBackground(g, style, slide, L);
+      paintBackground(g, this.wrap!, slide, L);
       this.bgCache.set(key, c);
+    }
+    return c;
+  }
+
+  /** A feathered shape over the text area, so drifting particles thin out behind the words. */
+  private textMask(L: Layout) {
+    const { x, y, w, h } = L.text;
+    const key = [x, y, w, h, L.W, L.H].join('|');
+    let c = this.maskCache.get(key);
+    if (!c) {
+      if (this.maskCache.size > 12) this.maskCache.clear();
+      c = document.createElement('canvas');
+      c.width = Math.round(L.W / 4); c.height = Math.round(L.H / 4);
+      const g = c.getContext('2d')!;
+      const k = c.width / L.W, pad = 70;
+      g.setTransform(k, 0, 0, k, 0, 0);
+      g.filter = 'blur(' + (36 * k).toFixed(1) + 'px)';
+      g.fillStyle = 'rgba(0,0,0,0.8)';
+      g.fillRect(x - pad / 2, y - pad / 2, w + pad, h + pad);
+      this.maskCache.set(key, c);
     }
     return c;
   }
@@ -194,6 +235,8 @@ export class WrapRenderer {
     for (const b of this.cache.values()) b.dispose();
     this.cache.clear();
     this.bgCache.clear();
+    this.maskCache.clear();
+    this.ambient.dispose();
     this.env.dispose();
     this.ground.geometry.dispose();
     this.ground.material.dispose();
