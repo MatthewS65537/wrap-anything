@@ -1,0 +1,68 @@
+# Wrap Anything
+
+Make a Wrapped-style recap of anything. Type in your own stats, pick a style, and get an animated 3D slide deck you can tap through, plus a rendered video and PNG slides to download. Everything renders in the browser, so nothing is uploaded anywhere.
+
+![Modern style](docs/modern.jpg)
+![Classic style](docs/classic.jpg)
+
+## What it does
+
+- **Editor.** A cover (title, subtitle, who it's for, period), up to twelve stats, and a closing line. Each stat is one of four types:
+  - **Number**: counts up from zero. Prefixes and suffixes like \`$\`, \`k\` or commas are kept.
+  - **Percentage**: fills a ring (Modern) or a brass gauge (Classic).
+  - **Top list**: up to five ranked items, drawn as bars (Modern) or leather-bound books (Classic).
+  - **Word**: a word or short phrase, on a floating pill (Modern) or a wax seal stamped with its first letter (Classic).
+- **Two styles.**
+  - **Modern** takes after Packwise: Apple-system dark, Inter, glossy rounded blocks in the system palette with soft studio light.
+  - **Classic** is a mahogany-and-parchment study: Cormorant Garamond and EB Garamond, brass coins and instruments, Roman numerals and ledger leaders.
+- **Three formats**: Story 9:16 (1080 × 1920), Square 1:1 (1080 × 1080) and Wide 16:9 (1920 × 1080).
+- **Live preview** with a scrubber. Selecting a stat jumps the preview to its slide.
+- **Full-screen deck**: tap or click the right side for the next slide and the left to go back, hold to pause, swipe, or use the arrow keys and space.
+- **Video export**: renders frame by frame at 30 or 60 fps and encodes H.264 MP4 with WebCodecs. It falls back to VP9 WebM, then to real-time MediaRecorder on browsers without WebCodecs.
+- **Slides export**: every slide as a full-resolution PNG, in one zip.
+- **Share links**: *Copy link* packs the whole wrap into the URL fragment (deflated and base64url-encoded). The fragment never reaches a server, and nothing is stored. Links open a view-only player, so anyone with one can watch the wrap but can't edit it.
+- **Import and export**: JSON (the same shape as *Download JSON*) or CSV. Work autosaves to the browser's local storage.
+
+### CSV format
+
+A header row with \`label\` and \`value\` columns. \`unit\`, \`caption\`, \`kind\` (\`number\`, \`percent\`, \`list\` or \`word\`) and \`items\` are optional. Items look like \`Name=12|Other=9\`, and a row with items becomes a top list.
+
+\`\`\`csv
+label,value,unit,caption,kind,items
+Minutes listened,"48,213",min,That is 33 full days of music.,,
+Songs you finished,87,%,You rarely skip.,percent,
+Top artists,,,,list,Fred again..=1204|Bonobo=981|Jamie xx=760
+Your listening mood,Nocturnal,,Your peak hour was 1 AM.,word,
+\`\`\`
+
+## How it works
+
+One renderer (\`src/render/Renderer.ts\`) draws every frame into a single 2D canvas in three layers: a painted background, the 3D object from an offscreen Three.js canvas, then the type. The live preview, the full-screen deck, the PNG export and the video encoder all call the same \`renderSlide(index, time)\`, and every animation is a pure function of time. What you scrub is exactly what gets encoded, and export doesn't depend on how fast the machine is.
+
+- \`src/model.ts\`: the wrap data model, examples, value parsing, CSV and JSON import, share-link encoding.
+- \`src/render/timeline.ts\`: slide list, durations, easing, per-format layouts.
+- \`src/render/scenes.ts\`: the twelve 3D scenes (six per style), built from primitives with procedural textures. There are no model or texture downloads.
+- \`src/render/paint.ts\`: backgrounds, paper and wood textures, and the typography for both styles.
+- \`src/export.ts\`: WebCodecs + mp4-muxer / webm-muxer video, the MediaRecorder fallback, PNG zip.
+- \`src/ui/\`: React editor, preview stage, full-screen player, export sheet.
+
+## Run it
+
+```sh
+npm install
+npm run dev            # studio at http://localhost:5173
+npm run build          # studio, static files in dist/
+npm run build:viewer   # view-only player for share links, static files in dist-viewer/
+```
+
+Both builds are plain static sites. `VITE_SHARE_BASE` sets the URL that *Copy link* points at, for example the public address where `dist-viewer/` is hosted. Without it, links point back at the studio, which can also play them. Video export needs a secure context (HTTPS or localhost) for WebCodecs.
+
+## Deployment on Matthew's box
+
+- **Studio (tailnet only).** It lives in `/home/WrapAnything` on `ms65537-box`. `deploy/serve.py` is a standard-library static server on `127.0.0.1:8097`, run by `deploy/wrap-anything.service` (installed in `/etc/systemd/system/` and enabled at boot). Tailscale Serve publishes it at `https://ms65537-box.tail779d6c.ts.net:8447/`, tailnet only. It's also a web shortcut in vpsOS.
+- **Share viewer (public).** `dist-viewer/` is published as the `wrap` site of the public-sites stack (VPS-Monitor `pubsites/`) on `public-host-box` (subvps-3). Its files live in `/root/srv/public/site/wrap/` in that box, and it's served at `https://public-host-box.tail779d6c.ts.net/wrap/` through Funnel, with no password. It's switched on and off, along with the kill switch, from the pubsites dashboard like any other public site. Only the player is public: it has no editor, makes no network requests, and only reads the wrap carried in the link.
+- **Redeploy** after pushing to `main` with `deploy/redeploy.sh`. It pulls, builds both targets with the public share base, restarts the studio and replaces the viewer's files. It never touches Serve, Funnel or the site's on/off switch.
+
+## License
+
+MIT

@@ -1,0 +1,20 @@
+[Unit]
+Description=Wrap Anything (static web app on 127.0.0.1:8097, published to the tailnet by Tailscale Serve)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/WrapAnything
+ExecStart=/usr/bin/python3 -B /home/WrapAnything/deploy/serve.py --port 8097 --bind 127.0.0.1 --dir /home/WrapAnything/dist
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
