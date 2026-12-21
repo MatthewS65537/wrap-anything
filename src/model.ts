@@ -1,4 +1,5 @@
 import { strFromU8, strToU8, deflateSync, inflateSync } from 'fflate';
+import { DEFAULT_CUSTOM, sanitizeTheme, type CustomColors } from './theme';
 
 export type Style = 'modern' | 'classic';
 export type Format = 'story' | 'square' | 'wide';
@@ -23,6 +24,9 @@ export interface Wrap {
   period: string;
   outro: string;
   style: Style;
+  /** A preset id from theme.ts, or 'custom' (Modern only) to use the custom colours. */
+  theme: string;
+  custom: CustomColors;
   format: Format;
   pace: number;
   stats: Stat[];
@@ -63,7 +67,7 @@ export const EXAMPLES: Example[] = [
     id: 'listening', name: 'A year of listening',
     wrap: () => ({
       title: 'Your 2026 in sound', subtitle: 'Every song, counted.', owner: 'Matthew', period: '2026',
-      outro: 'That was your year', style: 'modern', format: 'story', pace: 4.5,
+      outro: 'That was your year', style: 'modern', theme: 'default', custom: { ...DEFAULT_CUSTOM }, format: 'story', pace: 4.5,
       stats: [
         s('number', 'Minutes listened', '48,213', 'min', 'That is 33 full days of music, mostly after midnight.'),
         s('list', 'Top artists', '', '', 'You kept coming back to the same five.', [
@@ -79,7 +83,7 @@ export const EXAMPLES: Example[] = [
     id: 'running', name: 'Training log',
     wrap: () => ({
       title: 'Twelve months on foot', subtitle: 'The miles behind the medal.', owner: 'Matthew', period: '2026',
-      outro: 'See you at the start line', style: 'modern', format: 'story', pace: 4.5,
+      outro: 'See you at the start line', style: 'modern', theme: 'default', custom: { ...DEFAULT_CUSTOM }, format: 'story', pace: 4.5,
       stats: [
         s('number', 'Distance run', '1,642', 'km', 'Roughly San Francisco to Seattle, and most of the way back.'),
         s('number', 'Elevation climbed', '18,940', 'm', 'Two Everests and change.'),
@@ -94,7 +98,7 @@ export const EXAMPLES: Example[] = [
     id: 'estate', name: 'The family ledger',
     wrap: () => ({
       title: 'The year at Ashcombe', subtitle: 'An annual account of the estate.', owner: 'the Su family', period: '2026',
-      outro: 'Until next season', style: 'classic', format: 'story', pace: 5,
+      outro: 'Until next season', style: 'classic', theme: 'default', custom: { ...DEFAULT_CUSTOM }, format: 'story', pace: 5,
       stats: [
         s('number', 'Bottles laid down', '1,280', '', 'The 2019 Bordeaux is finally ready to open.'),
         s('list', 'Books read in the library', '', '', 'The most borrowed volumes, by number of evenings.', [
@@ -106,10 +110,25 @@ export const EXAMPLES: Example[] = [
     }),
   },
   {
+    id: 'holidays', name: 'Our family Christmas',
+    wrap: () => ({
+      title: 'Christmas at the Sus', subtitle: 'Twelve days, fully accounted for.', owner: 'the whole family', period: '2026',
+      outro: 'Merry Christmas', style: 'modern', theme: 'christmas', custom: { ...DEFAULT_CUSTOM }, format: 'story', pace: 4.5,
+      stats: [
+        s('number', 'Cookies baked', '412', '', 'Gingerbread outnumbered sugar cookies three to one.'),
+        s('list', 'Most played carols', '', '', 'Counted from the kitchen speaker.', [
+          { name: 'Last Christmas', value: '38' }, { name: 'Jingle Bell Rock', value: '27' }, { name: 'Feliz Navidad', value: '21' }, { name: 'Silent Night', value: '12' }]),
+        s('percent', 'Gifts wrapped before the 24th', '64', '%', 'The rest happened after midnight.'),
+        s('number', 'Miles driven to see family', '1,180', 'mi', 'Three states, one very patient dog.'),
+        s('word', 'The season, in a word', 'Cozy', '', 'Voted unanimously over cocoa.'),
+      ],
+    }),
+  },
+  {
     id: 'company', name: 'Team year in review',
     wrap: () => ({
       title: 'Shipped in 2026', subtitle: 'What the team built this year.', owner: 'Platform team', period: '2026',
-      outro: 'Onward to 2027', style: 'modern', format: 'wide', pace: 4.5,
+      outro: 'Onward to 2027', style: 'modern', theme: 'default', custom: { ...DEFAULT_CUSTOM }, format: 'wide', pace: 4.5,
       stats: [
         s('number', 'Pull requests merged', '3,418', '', 'About 13 every working day.'),
         s('percent', 'Uptime', '99.98', '%', 'Under two hours of downtime in twelve months.'),
@@ -209,6 +228,7 @@ export function sanitizeWrap(raw: unknown, base: Wrap = defaultWrap()): Wrap {
     period: clampStr(r.period, 24, base.period),
     outro: clampStr(r.outro, 60, base.outro),
     style: r.style === 'classic' || r.style === 'modern' ? r.style : base.style,
+    ...sanitizeTheme(r, base),
     format: r.format === 'story' || r.format === 'square' || r.format === 'wide' ? r.format : base.format,
     pace: Number.isFinite(pace) && pace >= 3 && pace <= 8 ? pace : base.pace,
     stats,
@@ -255,7 +275,9 @@ export function parseCsv(text: string): unknown[] {
 }
 
 export function encodeShare(w: Wrap): string {
-  const json = JSON.stringify({ ...w, stats: w.stats.map(({ id: _id, ...rest }) => rest) });
+  const { theme, custom, ...rest } = w;
+  const look = theme === 'custom' ? { theme, custom } : theme === 'default' ? {} : { theme };
+  const json = JSON.stringify({ ...rest, ...look, stats: w.stats.map(({ id: _id, ...stat }) => stat) });
   const bytes = deflateSync(strToU8(json), { level: 9 });
   let bin = '';
   bytes.forEach(b => { bin += String.fromCharCode(b); });

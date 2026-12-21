@@ -1,4 +1,5 @@
-import { formatProgress, parseValue, toRoman, type Stat, type Style, type Wrap } from '../model';
+import { formatProgress, parseValue, toRoman, type Stat, type Wrap } from '../model';
+import { classicTheme, modernTheme, onColor, type ClassicTheme } from '../theme';
 import { clamp, easeOutCubic, easeOutExpo, seg, type Box, type Layout, type Slide } from './timeline';
 
 export const FONT = {
@@ -22,7 +23,6 @@ export const CLASSIC = {
   paper: '#e7d8b8', paperEdge: '#cdb68b', ink: '#2c1a10', mahogany: '#5a2014', oxblood: '#6e1f1a',
   wood: '#3a140c', woodDeep: '#1f0a06', brass: '#b8914d', brassLight: '#e2c27c', brassDeep: '#8a6a32', vellum: '#efe3c8',
 };
-export const MODERN = { bg: '#0b0b0d', panel: '#1d1d21', text: '#f5f5f7', muted: '#a1a1a6', soft: '#d1d1d6', line: 'rgba(255,255,255,0.09)' };
 
 // ---------- procedural textures (built once, no network) ----------
 
@@ -51,22 +51,24 @@ function paperGrain(): HTMLCanvasElement {
   return (paperTile = c);
 }
 
-let woodSheet: HTMLCanvasElement | null = null;
-/** Vertical mahogany grain, tinted. Also used as a 3D texture. */
-export function woodGrain(): HTMLCanvasElement {
-  if (woodSheet) return woodSheet;
+const woodSheets = new Map<string, HTMLCanvasElement>();
+/** Vertical wood grain stained in the theme's colours. Also used as a 3D texture. */
+export function woodGrain(th: Pick<ClassicTheme, 'wood' | 'streak'>): HTMLCanvasElement {
+  const key = th.wood.join() + th.streak;
+  const hit = woodSheets.get(key);
+  if (hit) return hit;
   seedState = 7;
   const w = 512, h = 1024;
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   const g = c.getContext('2d')!;
   const grad = g.createLinearGradient(0, 0, w, 0);
-  grad.addColorStop(0, '#4a1a0f'); grad.addColorStop(0.5, '#5c2214'); grad.addColorStop(1, '#45170d');
+  grad.addColorStop(0, th.wood[0]); grad.addColorStop(0.5, th.wood[1]); grad.addColorStop(1, th.wood[2]);
   g.fillStyle = grad;
   g.fillRect(0, 0, w, h);
   for (let i = 0; i < 220; i++) {
     const x0 = rnd() * w, amp = 2 + rnd() * 10, freq = 0.002 + rnd() * 0.006, ph = rnd() * 6.28;
-    g.strokeStyle = rnd() > 0.35 ? 'rgba(25,6,2,' + (0.06 + rnd() * 0.16) + ')' : 'rgba(150,70,40,' + (0.04 + rnd() * 0.08) + ')';
+    g.strokeStyle = rnd() > 0.35 ? 'rgba(25,6,2,' + (0.06 + rnd() * 0.16) + ')' : 'rgba(' + th.streak + ',' + (0.04 + rnd() * 0.08) + ')';
     g.lineWidth = 0.6 + rnd() * 3.2;
     g.beginPath();
     for (let y = 0; y <= h; y += 12) g.lineTo(x0 + Math.sin(y * freq + ph) * amp + Math.sin(y * 0.03 + ph) * 1.2, y);
@@ -75,10 +77,11 @@ export function woodGrain(): HTMLCanvasElement {
   for (let i = 0; i < 18; i++) {
     const y = rnd() * h, x = rnd() * w;
     const r = g.createRadialGradient(x, y, 0, x, y, 30 + rnd() * 60);
-    r.addColorStop(0, 'rgba(140,60,30,0.12)'); r.addColorStop(1, 'rgba(140,60,30,0)');
+    r.addColorStop(0, 'rgba(' + th.streak + ',0.12)'); r.addColorStop(1, 'rgba(' + th.streak + ',0)');
     g.fillStyle = r; g.fillRect(x - 100, y - 100, 200, 200);
   }
-  return (woodSheet = c);
+  woodSheets.set(key, c);
+  return c;
 }
 
 let modernNoise: HTMLCanvasElement | null = null;
@@ -104,16 +107,18 @@ function hexA(hex: string, a: number) {
   return 'rgba(' + (n >> 16) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')';
 }
 
-export function paintBackground(ctx: Ctx, style: Style, slide: Slide, L: Layout) {
+export function paintBackground(ctx: Ctx, wrap: Wrap, slide: Slide, L: Layout) {
   const { W, H, obj } = L;
-  if (style === 'modern') {
-    ctx.fillStyle = MODERN.bg;
+  if (wrap.style === 'modern') {
+    const th = modernTheme(wrap);
+    ctx.fillStyle = th.bg;
     ctx.fillRect(0, 0, W, H);
     const cx = obj.x + obj.w / 2, cy = obj.y + obj.h * 0.52, r = Math.max(obj.w, obj.h) * 0.85;
     const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
-    glow.addColorStop(0, hexA(slide.accent, 0.26));
-    glow.addColorStop(0.45, hexA(slide.accent, 0.08));
-    glow.addColorStop(1, hexA(slide.accent, 0));
+    const tint = th.glowColor ?? slide.accent;
+    glow.addColorStop(0, hexA(tint, th.glow));
+    glow.addColorStop(0.45, hexA(tint, th.glow * 0.3));
+    glow.addColorStop(1, hexA(tint, 0));
     ctx.fillStyle = glow;
     ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = ctx.createPattern(fineNoise(), 'repeat')!;
@@ -132,7 +137,7 @@ export function paintBackground(ctx: Ctx, style: Style, slide: Slide, L: Layout)
     ctx.fillRect(0, 0, W, H);
     ctx.restore();
   } else {
-    const wood = woodGrain();
+    const wood = woodGrain(classicTheme(wrap));
     ctx.drawImage(wood, 0, 0, W, H);
     const v = ctx.createRadialGradient(W / 2, H * 0.45, Math.min(W, H) * 0.2, W / 2, H / 2, Math.hypot(W, H) * 0.6);
     v.addColorStop(0, 'rgba(60,20,8,0)'); v.addColorStop(1, 'rgba(12,3,1,0.72)');
@@ -146,11 +151,12 @@ export function paintBackground(ctx: Ctx, style: Style, slide: Slide, L: Layout)
 }
 
 /** A double brass rule with small diamonds at the corners, the classic deck's constant frame. */
-export function paintClassicFrame(ctx: Ctx, L: Layout, ground: 'paper' | 'wood', alpha = 1) {
+export function paintClassicFrame(ctx: Ctx, wrap: Wrap, L: Layout, ground: 'paper' | 'wood', alpha = 1) {
+  const C = classicTheme(wrap);
   const { W, H } = L;
   ctx.save();
   ctx.globalAlpha = alpha;
-  ctx.strokeStyle = ground === 'paper' ? hexA(CLASSIC.brassDeep, 0.75) : hexA(CLASSIC.brassLight, 0.6);
+  ctx.strokeStyle = ground === 'paper' ? hexA(C.brassDeep, 0.75) : hexA(C.brassLight, 0.6);
   const o1 = 40, o2 = 54;
   ctx.lineWidth = 3; ctx.strokeRect(o1, o1, W - o1 * 2, H - o1 * 2);
   ctx.lineWidth = 1.2; ctx.strokeRect(o2, o2, W - o2 * 2, H - o2 * 2);
@@ -230,9 +236,9 @@ function runBlocks(ctx: Ctx, blocks: Block[], box: Box, vAlign: 'top' | 'center'
   ctx.restore();
 }
 
-function gradientGold(ctx: Ctx, y0: number, y1: number) {
+function gradientMetal(ctx: Ctx, y0: number, y1: number, stops: readonly string[]) {
   const g = ctx.createLinearGradient(0, y0, 0, y1);
-  g.addColorStop(0, '#f3dc9c'); g.addColorStop(0.45, '#c99c4f'); g.addColorStop(0.55, '#b88a42'); g.addColorStop(1, '#e9c983');
+  g.addColorStop(0, stops[0]); g.addColorStop(0.45, stops[1]); g.addColorStop(0.55, stops[2]); g.addColorStop(1, stops[3]);
   return g;
 }
 
@@ -248,6 +254,7 @@ export function paintText(a: PaintArgs) {
 const statSummaryValue = (s: Stat) => (s.kind === 'list' ? s.items[0]?.name ?? '' : s.value + (s.unit && s.kind !== 'word' ? (s.unit === '%' ? '%' : ' ' + s.unit) : ''));
 
 function paintModern({ ctx, wrap, slide, slides, L, t, alpha }: PaintArgs) {
+  const MODERN = modernTheme(wrap);
   const box = L.text, x = box.x, maxW = box.w;
   const blocks: Block[] = [];
   ctx.textBaseline = 'alphabetic';
@@ -261,7 +268,7 @@ function paintModern({ ctx, wrap, slide, slides, L, t, alpha }: PaintArgs) {
         ctx.fillStyle = slide.accent;
         ctx.beginPath(); ctx.roundRect(x, y, pw, 66, 33); ctx.fill();
         setFont(ctx, 650, 38, FONT.sans);
-        ctx.fillStyle = '#ffffff'; ctx.fillText(wrap.period, x + 24, y + 46);
+        ctx.fillStyle = onColor(slide.accent); ctx.fillText(wrap.period, x + 24, y + 46);
       } });
     }
     const title = wrap.title || 'Untitled wrap';
@@ -311,7 +318,7 @@ function paintModern({ ctx, wrap, slide, slides, L, t, alpha }: PaintArgs) {
       blocks.push({ h: rowH - 24, gap: 24, at: 0.5 + r * 0.14, draw: y => {
         row.forEach((s, c) => {
           const cx = x + c * (colW + 40);
-          ctx.fillStyle = MODERN_COLORS_AT(wrap, s);
+          ctx.fillStyle = MODERN.ink[wrap.stats.indexOf(s) % MODERN.ink.length];
           ctx.beginPath(); ctx.roundRect(cx, y + 2, 6, rowH - 30, 3); ctx.fill();
           setFont(ctx, 550, 32, FONT.sans, false, -0.005);
           ctx.fillStyle = MODERN.muted;
@@ -350,7 +357,7 @@ function paintModern({ ctx, wrap, slide, slides, L, t, alpha }: PaintArgs) {
         ctx.fillStyle = MODERN.line;
         ctx.fillRect(x, y, maxW, 2);
         setFont(ctx, 720, 44, FONT.sans, false, -0.02);
-        ctx.fillStyle = MODERN_COLORS_LIST(slide, i);
+        ctx.fillStyle = MODERN.ink[(slide.tone + i) % MODERN.ink.length];
         ctx.fillText(String(i + 1), x, y + rowH / 2 + 16);
         setFont(ctx, 500, 42, FONT.sans, false, -0.01);
         ctx.textAlign = 'right';
@@ -393,7 +400,7 @@ function paintModern({ ctx, wrap, slide, slides, L, t, alpha }: PaintArgs) {
       if (unit) {
         if (tight) { setFont(ctx, 700, size * 0.46, FONT.sans, false, -0.02); }
         else setFont(ctx, 680, Math.min(72, size * 0.34), FONT.sans, false, -0.02);
-        ctx.fillStyle = slide.accent;
+        ctx.fillStyle = MODERN.ink[slide.tone];
         ctx.fillText(unit, x - size * 0.05 + finalW + (tight ? size * 0.04 : 22), tight ? base - size * 0.34 : base);
       }
     } });
@@ -414,14 +421,6 @@ function paintModern({ ctx, wrap, slide, slides, L, t, alpha }: PaintArgs) {
   void slides;
 }
 
-function MODERN_COLORS_AT(wrap: Wrap, s: Stat) {
-  const i = wrap.stats.indexOf(s);
-  return ['#0a84ff', '#ff9f0a', '#bf5af2', '#30d158', '#ff375f', '#64d2ff', '#ffd60a'][i % 7];
-}
-function MODERN_COLORS_LIST(slide: Slide, i: number) {
-  const pal = ['#0a84ff', '#ff9f0a', '#bf5af2', '#30d158', '#ff375f', '#64d2ff', '#ffd60a'];
-  return pal[(pal.indexOf(slide.accent) + i) % pal.length];
-}
 
 function ornament(ctx: Ctx, cx: number, y: number, w: number, color: string) {
   ctx.save();
@@ -449,12 +448,15 @@ function leaderRow(ctx: Ctx, x: number, y: number, w: number, left: string, righ
 }
 
 function paintClassic({ ctx, wrap, slide, L, t, alpha }: PaintArgs) {
+  const th = classicTheme(wrap);
+  const C = { ...CLASSIC, mahogany: th.ink, brass: th.brass, brassLight: th.brassLight, brassDeep: th.brassDeep };
+  const gradientGold = (c: Ctx, y0: number, y1: number) => gradientMetal(c, y0, y1, th.goldStops);
   const box = L.text, cx = box.x + box.w / 2, maxW = box.w;
   const onWood = slide.ground === 'wood';
-  const ink = onWood ? CLASSIC.vellum : CLASSIC.ink;
+  const ink = onWood ? C.vellum : C.ink;
   const soft = onWood ? 'rgba(239,227,200,0.78)' : 'rgba(44,26,16,0.78)';
-  const accent = onWood ? CLASSIC.brassLight : CLASSIC.mahogany;
-  const brass = onWood ? CLASSIC.brassLight : CLASSIC.brassDeep;
+  const accent = onWood ? C.brassLight : C.mahogany;
+  const brass = onWood ? C.brassLight : C.brassDeep;
   const blocks: Block[] = [];
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'center';
@@ -464,7 +466,7 @@ function paintClassic({ ctx, wrap, slide, L, t, alpha }: PaintArgs) {
     const anno = wrap.period ? (Number.isInteger(year) && year > 0 && year < 4000 ? 'Anno ' + toRoman(year) : wrap.period) : '';
     if (anno) blocks.push({ h: 54, gap: 30, at: 0.2, draw: y => {
       setFont(ctx, 'italic 500', 46, FONT.display, false, 0.04);
-      ctx.fillStyle = CLASSIC.brassLight;
+      ctx.fillStyle = C.brassLight;
       ctx.fillText(anno, cx, y + 42);
     } });
     const title = wrap.title || 'Untitled';
@@ -479,7 +481,7 @@ function paintClassic({ ctx, wrap, slide, L, t, alpha }: PaintArgs) {
       lines.forEach((l, i) => ctx.fillText(l, cx, y + size * 0.78 + i * lh));
       ctx.shadowColor = 'transparent';
     } });
-    blocks.push({ h: 24, gap: 34, at: 0.55, draw: y => ornament(ctx, cx, y + 12, Math.min(420, maxW * 0.6), CLASSIC.brassLight) });
+    blocks.push({ h: 24, gap: 34, at: 0.55, draw: y => ornament(ctx, cx, y + 12, Math.min(420, maxW * 0.6), C.brassLight) });
     if (wrap.subtitle) {
       setFont(ctx, 'italic 400', 46, FONT.body);
       const sl = wrapLines(ctx, wrap.subtitle, maxW * 0.9, 2);
@@ -491,7 +493,7 @@ function paintClassic({ ctx, wrap, slide, L, t, alpha }: PaintArgs) {
     }
     if (wrap.owner) blocks.push({ h: 46, at: 0.85, draw: y => {
       setFont(ctx, 400, 36, FONT.body, false, 0.02);
-      ctx.fillStyle = 'rgba(226,194,124,0.9)';
+      ctx.fillStyle = hexA(C.brassLight, 0.9);
       ctx.fillText(ellipsize(ctx, 'Prepared for ' + wrap.owner, maxW), cx, y + 36);
     } });
     runBlocks(ctx, blocks, box, L.vAlign, t, alpha, 18, cx);
@@ -508,13 +510,13 @@ function paintClassic({ ctx, wrap, slide, L, t, alpha }: PaintArgs) {
       ctx.fillStyle = gradientGold(ctx, y, y + lines.length * size);
       lines.forEach((l, i) => ctx.fillText(l, cx, y + size * 0.78 + i * size));
     } });
-    blocks.push({ h: 24, gap: 40, at: 0.4, draw: y => ornament(ctx, cx, y + 12, Math.min(420, maxW * 0.6), CLASSIC.brassLight) });
+    blocks.push({ h: 24, gap: 40, at: 0.4, draw: y => ornament(ctx, cx, y + 12, Math.min(420, maxW * 0.6), C.brassLight) });
     wrap.stats.slice(0, 7).forEach((s, i) => {
       blocks.push({ h: 84, at: 0.55 + i * 0.12, draw: y => {
         leaderRow(ctx, box.x, y + 56, maxW, s.label, statSummaryValue(s),
           () => { setFont(ctx, 400, 38, FONT.body); ctx.fillStyle = 'rgba(239,227,200,0.88)'; },
-          () => { setFont(ctx, 600, 46, FONT.display); ctx.fillStyle = CLASSIC.brassLight; },
-          'rgba(226,194,124,0.45)');
+          () => { setFont(ctx, 600, 46, FONT.display); ctx.fillStyle = C.brassLight; },
+          hexA(C.brassLight, 0.45));
       } });
     });
     const foot = wrap.owner ? 'With compliments, ' + wrap.owner : '';
@@ -552,7 +554,7 @@ function paintClassic({ ctx, wrap, slide, L, t, alpha }: PaintArgs) {
         leaderRow(ctx, box.x, base, maxW, item.name, item.value,
           () => { setFont(ctx, 400, 46, FONT.body); ctx.fillStyle = ink; },
           () => { setFont(ctx, 600, 50, FONT.display); ctx.fillStyle = ink; },
-          onWood ? 'rgba(226,194,124,0.4)' : 'rgba(90,32,20,0.35)', box.x + 100);
+          onWood ? hexA(C.brassLight, 0.4) : hexA(C.mahogany, 0.35), box.x + 100);
         ctx.textAlign = 'center';
       } });
     });
