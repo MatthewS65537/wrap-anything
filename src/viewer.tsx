@@ -8,7 +8,7 @@ import '@fontsource-variable/eb-garamond/wght-italic.css';
 import './styles.css';
 import { decodeShare, type Wrap } from './model';
 import { ensureFonts } from './render/paint';
-import { Player } from './ui/Player';
+import Player from './ui/Player';
 
 /** Public, view-only entry: plays the wrap packed into the link's #w= fragment. No editor, no network. */
 function read(): Wrap | null | 'missing' {
@@ -20,7 +20,7 @@ function read(): Wrap | null | 'missing' {
 function Viewer() {
   const [wrap, setWrap] = useState(read);
   const [ready, setReady] = useState(false);
-  useEffect(() => { ensureFonts().then(() => setReady(true)); }, []);
+  useEffect(() => { if (wrap && wrap !== 'missing') ensureFonts(wrap).then(() => setReady(true)); }, [wrap]);
   useEffect(() => {
     const on = () => setWrap(read());
     window.addEventListener('hashchange', on);

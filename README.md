@@ -7,11 +7,21 @@ Make a Wrapped-style recap of anything. Type in your own stats, pick a style, an
 
 ## What it does
 
-- **Editor.** A cover (title, subtitle, who it's for, period), up to twelve stats, and a closing line. Each stat is one of four types:
+- **A quick start.** The first visit opens a start screen with five examples, an empty wrap, and a way to open a saved file. *New* brings it back, and switching wraps can be undone.
+- **Editor.** A cover (title, subtitle, who it's for, period), up to twelve stats, and a closing line. Drag a stat by its handle to reorder it, or focus the handle and press up or down. Removing a stat can be undone. Each stat is one of four types:
   - **Number**: counts up from zero. Prefixes and suffixes like `$`, `k` or commas are kept.
-  - **Percentage**: fills a ring (Modern) or a brass gauge (Classic).
-  - **Top list**: up to five ranked items, drawn as bars (Modern) or leather-bound books (Classic).
-  - **Word**: a word or short phrase, on a floating pill (Modern) or a wax seal stamped with its first letter (Classic).
+  - **Percentage**: 0 to 100.
+  - **Top list**: up to five ranked items.
+  - **Word**: a word or short phrase.
+- **A 3D object for every stat.** Objects are chosen automatically so neighbouring slides differ, or you can pick one per stat:
+
+  | | Modern | Classic |
+  |---|---|---|
+  | Number | Blocks, Marbles, Rings, Spiral | Coins, Abacus (set to the number), Hourglass, Armillary |
+  | Percentage | Ring, Tube, Tiles (one per percent) | Dial, Decanter, Peg board (one per percent) |
+  | Top list | Bars, Podium, Bubbles | Books, Candles, Chessmen |
+  | Word | Pill, Letter block, Speech bubble | Wax seal, Quill, Open book |
+
 - **Two styles.**
   - **Modern** takes after Packwise: Apple-system dark, Inter, glossy rounded blocks in the system palette with soft studio light.
   - **Classic** is a mahogany-and-parchment study: Cormorant Garamond and EB Garamond, brass coins and instruments, Roman numerals and ledger leaders.
@@ -21,7 +31,8 @@ Make a Wrapped-style recap of anything. Type in your own stats, pick a style, an
   - **Classic**: Original, Christmas (green-lacquered wood, crimson wax and leather), New Year's Eve (ebony and silver), Valentine's Day (rosewood) and Lunar New Year (cinnabar lacquer and gold).
   - The theme is saved with the wrap: in local storage, in downloaded JSON (`theme` and `custom`), and in share links.
 - **Three formats**: Story 9:16 (1080 × 1920), Square 1:1 (1080 × 1080) and Wide 16:9 (1920 × 1080).
-- **Live preview** with a scrubber. Selecting a stat jumps the preview to its slide.
+- **Live preview** with a scrubber. Editing a stat plays its slide in and holds on it.
+- **Phones** get their own layout: the slide stays in view on top, with Edit, Look and Share below.
 - **Full-screen deck**: tap or click the right side for the next slide and the left to go back, hold to pause, swipe, or use the arrow keys and space.
 - **Video export**: renders frame by frame at 30 or 60 fps and encodes H.264 MP4 with WebCodecs. It falls back to VP9 WebM, then to real-time MediaRecorder on browsers without WebCodecs.
 - **Slides export**: every slide as a full-resolution PNG, in one zip.
@@ -30,7 +41,7 @@ Make a Wrapped-style recap of anything. Type in your own stats, pick a style, an
 
 ### CSV format
 
-A header row with `label` and `value` columns. `unit`, `caption`, `kind` (`number`, `percent`, `list` or `word`) and `items` are optional. Items look like `Name=12|Other=9`, and a row with items becomes a top list.
+A header row with `label` and `value` columns. `unit`, `caption`, `kind` (`number`, `percent`, `list` or `word`), `items` and `object` (an object id from `src/objects.ts`, such as `marbles`) are optional. Items look like `Name=12|Other=9`, and a row with items becomes a top list.
 
 ```csv
 label,value,unit,caption,kind,items
@@ -42,11 +53,15 @@ Your listening mood,Nocturnal,,Your peak hour was 1 AM.,word,
 
 ## How it works
 
-One renderer (`src/render/Renderer.ts`) draws every frame into a single 2D canvas in three layers: a painted background, the 3D object from an offscreen Three.js canvas, then the type. The live preview, the full-screen deck, the PNG export and the video encoder all call the same `renderSlide(index, time)`, and every animation is a pure function of time. What you scrub is exactly what gets encoded, and export doesn't depend on how fast the machine is.
+One renderer (`src/render/Renderer.ts`) draws every frame into a single 2D canvas in three layers: a painted background, the 3D object from an offscreen Three.js canvas, then the type. The live preview, the full-screen deck, the PNG export and the video encoder all call the same `renderSlide(index, time)`, and every animation is a pure function of time. What you scrub is exactly what gets encoded, and export doesn't depend on how fast the machine is. The camera frames each object from its real outline, so it fills whatever space the slide's text leaves.
+
+Frames are drawn only while something moves. With reduced motion turned on, slides fade in already at rest.
 
 - `src/model.ts`: the wrap data model, examples, value parsing, CSV and JSON import, share-link encoding.
 - `src/render/timeline.ts`: slide list, durations, easing, per-format layouts.
-- `src/render/scenes.ts`: the twelve 3D scenes (six per style), built from primitives with procedural textures. There are no model or texture downloads.
+- `src/objects.ts`: the catalogue of 3D objects and the rules that assign them.
+- `src/render/scenes/`: the 3D scenes for each style, built from primitives with procedural textures. There are no model or texture downloads.
+- `src/render/shared.ts`: the one renderer the preview, the full-screen deck and the thumbnails share.
 - `src/theme.ts`: colour presets, custom-colour palette and contrast maths.
 - `src/render/ambient.ts`: the seasonal atmosphere layer, rendered in its own scene so it drifts across slide changes.
 - `src/render/paint.ts`: backgrounds, paper and wood textures, and the typography for both styles.

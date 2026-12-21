@@ -1,4 +1,5 @@
 import { strFromU8, strToU8, deflateSync, inflateSync } from 'fflate';
+import { compactPicks, sanitizePicks, type ObjectPicks } from './objects';
 import { DEFAULT_CUSTOM, sanitizeTheme, type CustomColors } from './theme';
 
 export type Style = 'modern' | 'classic';
@@ -15,6 +16,8 @@ export interface Stat {
   unit: string;
   caption: string;
   items: ListItem[];
+  /** The 3D object picked for each style. Unset means it is chosen automatically. */
+  object?: ObjectPicks;
 }
 
 export interface Wrap {
@@ -60,11 +63,12 @@ export function blankStat(kind: StatKind = 'number'): Stat {
 const s = (kind: StatKind, label: string, value: string, unit = '', caption = '', items: ListItem[] = []): Stat =>
   ({ id: uid(), kind, label, value, unit, caption, items });
 
-export interface Example { id: string; name: string; wrap: () => Wrap }
+/** `cover` is the slide whose object stands for the example in the start screen. */
+export interface Example { id: string; name: string; cover: number; wrap: () => Wrap }
 
 export const EXAMPLES: Example[] = [
   {
-    id: 'listening', name: 'A year of listening',
+    id: 'listening', name: 'A year of listening', cover: 1,
     wrap: () => ({
       title: 'Your 2026 in sound', subtitle: 'Every song, counted.', owner: 'Matthew', period: '2026',
       outro: 'That was your year', style: 'modern', theme: 'default', custom: { ...DEFAULT_CUSTOM }, format: 'story', pace: 4.5,
@@ -80,7 +84,7 @@ export const EXAMPLES: Example[] = [
     }),
   },
   {
-    id: 'running', name: 'Training log',
+    id: 'running', name: 'Training log', cover: 2,
     wrap: () => ({
       title: 'Twelve months on foot', subtitle: 'The miles behind the medal.', owner: 'Matthew', period: '2026',
       outro: 'See you at the start line', style: 'modern', theme: 'default', custom: { ...DEFAULT_CUSTOM }, format: 'story', pace: 4.5,
@@ -95,7 +99,7 @@ export const EXAMPLES: Example[] = [
     }),
   },
   {
-    id: 'estate', name: 'The family ledger',
+    id: 'estate', name: 'The family ledger', cover: 4,
     wrap: () => ({
       title: 'The year at Ashcombe', subtitle: 'An annual account of the estate.', owner: 'the Su family', period: '2026',
       outro: 'Until next season', style: 'classic', theme: 'default', custom: { ...DEFAULT_CUSTOM }, format: 'story', pace: 5,
@@ -110,7 +114,7 @@ export const EXAMPLES: Example[] = [
     }),
   },
   {
-    id: 'holidays', name: 'Our family Christmas',
+    id: 'holidays', name: 'Our family Christmas', cover: 0,
     wrap: () => ({
       title: 'Christmas at the Sus', subtitle: 'Twelve days, fully accounted for.', owner: 'the whole family', period: '2026',
       outro: 'Merry Christmas', style: 'modern', theme: 'christmas', custom: { ...DEFAULT_CUSTOM }, format: 'story', pace: 4.5,
@@ -125,7 +129,7 @@ export const EXAMPLES: Example[] = [
     }),
   },
   {
-    id: 'company', name: 'Team year in review',
+    id: 'company', name: 'Team year in review', cover: 4,
     wrap: () => ({
       title: 'Shipped in 2026', subtitle: 'What the team built this year.', owner: 'Platform team', period: '2026',
       outro: 'Onward to 2027', style: 'modern', theme: 'default', custom: { ...DEFAULT_CUSTOM }, format: 'wide', pace: 4.5,
@@ -141,6 +145,15 @@ export const EXAMPLES: Example[] = [
 ];
 
 export const defaultWrap = (): Wrap => EXAMPLES[0].wrap();
+
+/** A fresh wrap that keeps the look of the one being replaced. */
+export const blankWrap = (look: Wrap): Wrap => {
+  const year = String(new Date().getFullYear());
+  return {
+    title: 'My ' + year, subtitle: '', owner: '', period: year, outro: 'That was my ' + year,
+    style: look.style, theme: look.theme, custom: look.custom, format: look.format, pace: 4.5, stats: [blankStat()],
+  };
+};
 
 export interface ParsedValue { prefix: string; number: number | null; decimals: number; grouped: boolean; suffix: string; raw: string }
 
@@ -204,6 +217,7 @@ export function sanitizeStat(raw: unknown): Stat | null {
     }).filter(i => i.name)
     : [];
   if (items.length && !r.kind) kind = 'list';
+  const object = sanitizePicks(r.object);
   return {
     id: uid(), kind,
     label: clampStr(r.label ?? r.title, 60, 'Untitled'),
@@ -211,6 +225,7 @@ export function sanitizeStat(raw: unknown): Stat | null {
     unit: clampStr(r.unit, 16),
     caption: clampStr(r.caption ?? r.note, 160),
     items,
+    ...(object && { object }),
   };
 }
 
@@ -274,10 +289,18 @@ export function parseCsv(text: string): unknown[] {
   });
 }
 
+/** A stat without its id or anything that reads back the same when left out. */
+function compactStat({ id: _id, kind, label, value, unit, caption, items, object }: Stat) {
+  return {
+    kind, label, ...(value && { value }), ...(unit && { unit }), ...(caption && { caption }),
+    ...(items.length && { items }), ...(object && { object: compactPicks(object) }),
+  };
+}
+
 export function encodeShare(w: Wrap): string {
   const { theme, custom, ...rest } = w;
   const look = theme === 'custom' ? { theme, custom } : theme === 'default' ? {} : { theme };
-  const json = JSON.stringify({ ...rest, ...look, stats: w.stats.map(({ id: _id, ...stat }) => stat) });
+  const json = JSON.stringify({ ...rest, ...look, stats: w.stats.map(compactStat) });
   const bytes = deflateSync(strToU8(json), { level: 9 });
   let bin = '';
   bytes.forEach(b => { bin += String.fromCharCode(b); });
@@ -293,6 +316,8 @@ export function decodeShare(code: string): Wrap {
 
 const KEY = 'wrap-anything:v1';
 
+export const hasSavedWrap = () => { try { return localStorage.getItem(KEY) !== null; } catch { return false; } };
+
 export function loadWrap(): Wrap {
   try {
     const raw = localStorage.getItem(KEY);
@@ -306,7 +331,7 @@ export function saveWrap(w: Wrap) {
 }
 
 export function exportJson(w: Wrap): string {
-  return JSON.stringify({ ...w, stats: w.stats.map(({ id: _id, ...rest }) => rest) }, null, 2);
+  return JSON.stringify({ ...w, stats: w.stats.map(({ id: _id, object, ...rest }) => ({ ...rest, ...(object && { object: compactPicks(object) }) })) }, null, 2);
 }
 
 export function slugify(t: string) {
