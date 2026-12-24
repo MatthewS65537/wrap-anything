@@ -107,26 +107,43 @@ async function recordRealtime(r: WrapRenderer, _wrap: Wrap, opts: VideoOptions, 
   return { blob: new Blob(parts, { type }), ext: type.includes('mp4') ? 'mp4' : 'webm', codec: type, seconds: r.duration, frames: total };
 }
 
-export async function renderStills(wrap: Wrap, onProgress: (done: number, total: number) => void): Promise<Blob> {
+export interface Still { name: string; blob: Blob }
+
+export async function renderStills(wrap: Wrap, onSlide: (index: number, total: number, canvas: HTMLCanvasElement) => void, signal: AbortSignal): Promise<Still[]> {
   await ensureFonts(wrap);
   const r = new WrapRenderer();
   try {
     r.setWrap(wrap);
     const [W, H] = r.dims;
     r.resize(W, H);
-    const files: Record<string, Uint8Array> = {};
+    const files: Still[] = [];
     const base = slugify(wrap.title);
     for (let i = 0; i < r.slides.length; i++) {
+      signal.throwIfAborted();
       r.renderSlide(i, restTime(r.slides[i]));
-      const blob = await new Promise<Blob>((res, rej) => r.canvas.toBlob(b => (b ? res(b) : rej(new Error('Could not encode slide'))), 'image/png'));
-      files[base + '-' + String(i + 1).padStart(2, '0') + '.png'] = new Uint8Array(await blob.arrayBuffer());
-      onProgress(i + 1, r.slides.length);
+      onSlide(i, r.slides.length, r.canvas);
+      const blob = await new Promise<Blob>((res, rej) => r.canvas.toBlob(b => (b ? res(b) : rej(new Error('Could not encode slide ' + (i + 1)))), 'image/png'));
+      files.push({ name: base + '-' + String(i + 1).padStart(2, '0') + '.png', blob });
       await tick();
     }
-    return new Blob([zipSync(files, { level: 0 })], { type: 'application/zip' });
+    signal.throwIfAborted();
+    return files;
   } finally {
     r.dispose();
   }
+}
+
+export async function zip(files: Still[]): Promise<Blob> {
+  const parts: Record<string, Uint8Array> = {};
+  for (const f of files) parts[f.name] = new Uint8Array(await f.blob.arrayBuffer());
+  return new Blob([zipSync(parts, { level: 0 }) as Uint8Array<ArrayBuffer>], { type: 'application/zip' });
+}
+
+const touch = () => matchMedia('(pointer: coarse)').matches;
+
+/** Whether this device's share sheet takes these files, which is how phones save to their photos. */
+export function canShare(files: File[]) {
+  try { return touch() && !!navigator.canShare?.({ files }); } catch { return false; }
 }
 
 export function download(blob: Blob, name: string) {

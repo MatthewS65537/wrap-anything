@@ -26,6 +26,8 @@ export interface Wrap {
   owner: string;
   period: string;
   outro: string;
+  /** A sentence or two of the maker's own under the closing line. Empty for none. */
+  note: string;
   style: Style;
   /** A preset id from theme.ts, or 'custom' (Modern only) to use the custom colours. */
   theme: string;
@@ -48,6 +50,14 @@ export const uid = () => Math.random().toString(36).slice(2, 10);
 
 export const MAX_STATS = 12;
 export const MAX_ITEMS = 5;
+export const MAX_NOTE = 160;
+const MAX_NOTE_LINES = 4;
+
+/** Keeps a note to its length, with room for a few line breaks of its own (a sign-off, say) but no empty lines. */
+export function tidyNote(text: string) {
+  const [first, ...rest] = text.replace(/\r\n?/g, '\n').replace(/\n[^\S\n]*(?=\n)/g, '').replace(/^\n+/, '').slice(0, MAX_NOTE).replace(/[\uD800-\uDBFF]$/, '').split('\n');
+  return rest.reduce((out, line, i) => out + (i < MAX_NOTE_LINES - 1 ? '\n' : ' ') + line, first);
+}
 
 export function blankStat(kind: StatKind = 'number'): Stat {
   return {
@@ -71,7 +81,7 @@ export const EXAMPLES: Example[] = [
     id: 'listening', name: 'A year of listening', cover: 1,
     wrap: () => ({
       title: 'Your 2026 in sound', subtitle: 'Every song, counted.', owner: 'Matthew', period: '2026',
-      outro: 'That was your year', style: 'modern', theme: 'default', custom: { ...DEFAULT_CUSTOM }, format: 'story', pace: 4.5,
+      outro: 'That was your year', note: '', style: 'modern', theme: 'default', custom: { ...DEFAULT_CUSTOM }, format: 'story', pace: 4.5,
       stats: [
         s('number', 'Minutes listened', '48,213', 'min', 'That is 33 full days of music, mostly after midnight.'),
         s('list', 'Top artists', '', '', 'You kept coming back to the same five.', [
@@ -87,7 +97,7 @@ export const EXAMPLES: Example[] = [
     id: 'running', name: 'Training log', cover: 2,
     wrap: () => ({
       title: 'Twelve months on foot', subtitle: 'The miles behind the medal.', owner: 'Matthew', period: '2026',
-      outro: 'See you at the start line', style: 'modern', theme: 'default', custom: { ...DEFAULT_CUSTOM }, format: 'story', pace: 4.5,
+      outro: 'See you at the start line', note: '', style: 'modern', theme: 'default', custom: { ...DEFAULT_CUSTOM }, format: 'story', pace: 4.5,
       stats: [
         s('number', 'Distance run', '1,642', 'km', 'Roughly San Francisco to Seattle, and most of the way back.'),
         s('number', 'Elevation climbed', '18,940', 'm', 'Two Everests and change.'),
@@ -102,7 +112,7 @@ export const EXAMPLES: Example[] = [
     id: 'estate', name: 'The family ledger', cover: 4,
     wrap: () => ({
       title: 'The year at Ashcombe', subtitle: 'An annual account of the estate.', owner: 'the Su family', period: '2026',
-      outro: 'Until next season', style: 'classic', theme: 'default', custom: { ...DEFAULT_CUSTOM }, format: 'story', pace: 5,
+      outro: 'Until next season', note: '', style: 'classic', theme: 'default', custom: { ...DEFAULT_CUSTOM }, format: 'story', pace: 5,
       stats: [
         s('number', 'Bottles laid down', '1,280', '', 'The 2019 Bordeaux is finally ready to open.'),
         s('list', 'Books read in the library', '', '', 'The most borrowed volumes, by number of evenings.', [
@@ -117,7 +127,7 @@ export const EXAMPLES: Example[] = [
     id: 'holidays', name: 'Our family Christmas', cover: 0,
     wrap: () => ({
       title: 'Christmas at the Sus', subtitle: 'Twelve days, fully accounted for.', owner: 'the whole family', period: '2026',
-      outro: 'Merry Christmas', style: 'modern', theme: 'christmas', custom: { ...DEFAULT_CUSTOM }, format: 'story', pace: 4.5,
+      outro: 'Merry Christmas', note: '', style: 'modern', theme: 'christmas', custom: { ...DEFAULT_CUSTOM }, format: 'story', pace: 4.5,
       stats: [
         s('number', 'Cookies baked', '412', '', 'Gingerbread outnumbered sugar cookies three to one.'),
         s('list', 'Most played carols', '', '', 'Counted from the kitchen speaker.', [
@@ -132,7 +142,7 @@ export const EXAMPLES: Example[] = [
     id: 'company', name: 'Team year in review', cover: 4,
     wrap: () => ({
       title: 'Shipped in 2026', subtitle: 'What the team built this year.', owner: 'Platform team', period: '2026',
-      outro: 'Onward to 2027', style: 'modern', theme: 'default', custom: { ...DEFAULT_CUSTOM }, format: 'wide', pace: 4.5,
+      outro: 'Onward to 2027', note: '', style: 'modern', theme: 'default', custom: { ...DEFAULT_CUSTOM }, format: 'wide', pace: 4.5,
       stats: [
         s('number', 'Pull requests merged', '3,418', '', 'About 13 every working day.'),
         s('percent', 'Uptime', '99.98', '%', 'Under two hours of downtime in twelve months.'),
@@ -150,7 +160,7 @@ export const defaultWrap = (): Wrap => EXAMPLES[0].wrap();
 export const blankWrap = (look: Wrap): Wrap => {
   const year = String(new Date().getFullYear());
   return {
-    title: 'My ' + year, subtitle: '', owner: '', period: year, outro: 'That was my ' + year,
+    title: 'My ' + year, subtitle: '', owner: '', period: year, outro: 'That was my ' + year, note: '',
     style: look.style, theme: look.theme, custom: look.custom, format: look.format, pace: 4.5, stats: [blankStat()],
   };
 };
@@ -242,6 +252,7 @@ export function sanitizeWrap(raw: unknown, base: Wrap = defaultWrap()): Wrap {
     owner: clampStr(r.owner, 48, base.owner),
     period: clampStr(r.period, 24, base.period),
     outro: clampStr(r.outro, 60, base.outro),
+    note: tidyNote(clampStr(r.note, 1000)).trim(),
     style: r.style === 'classic' || r.style === 'modern' ? r.style : base.style,
     ...sanitizeTheme(r, base),
     format: r.format === 'story' || r.format === 'square' || r.format === 'wide' ? r.format : base.format,
@@ -298,9 +309,9 @@ function compactStat({ id: _id, kind, label, value, unit, caption, items, object
 }
 
 export function encodeShare(w: Wrap): string {
-  const { theme, custom, ...rest } = w;
+  const { theme, custom, note, ...rest } = w;
   const look = theme === 'custom' ? { theme, custom } : theme === 'default' ? {} : { theme };
-  const json = JSON.stringify({ ...rest, ...look, stats: w.stats.map(compactStat) });
+  const json = JSON.stringify({ ...rest, ...(note && { note }), ...look, stats: w.stats.map(compactStat) });
   const bytes = deflateSync(strToU8(json), { level: 9 });
   let bin = '';
   bytes.forEach(b => { bin += String.fromCharCode(b); });
@@ -314,25 +325,16 @@ export function decodeShare(code: string): Wrap {
   return sanitizeWrap(JSON.parse(strFromU8(inflateSync(bytes))));
 }
 
-const KEY = 'wrap-anything:v1';
-
-export const hasSavedWrap = () => { try { return localStorage.getItem(KEY) !== null; } catch { return false; } };
-
-export function loadWrap(): Wrap {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) return sanitizeWrap(JSON.parse(raw));
-  } catch { /* fall through to the example */ }
-  return defaultWrap();
+/** The wrap as plain data, without the ids that only the editor uses. */
+export function plainWrap(w: Wrap) {
+  return { ...w, stats: w.stats.map(({ id: _id, object, ...rest }) => ({ ...rest, ...(object && { object: compactPicks(object) }) })) };
 }
 
-export function saveWrap(w: Wrap) {
-  try { localStorage.setItem(KEY, JSON.stringify(w)); } catch { /* storage full or blocked */ }
-}
+/** Whether two wraps have the same contents. */
+export const sameWrap = (a: Wrap, b: Wrap) => a === b || print(a) === print(b);
+const print = (w: Wrap) => JSON.stringify(plainWrap(sanitizeWrap(plainWrap(w))));
 
-export function exportJson(w: Wrap): string {
-  return JSON.stringify({ ...w, stats: w.stats.map(({ id: _id, object, ...rest }) => ({ ...rest, ...(object && { object: compactPicks(object) }) })) }, null, 2);
-}
+export const exportJson = (w: Wrap) => JSON.stringify(plainWrap(w), null, 2);
 
 export function slugify(t: string) {
   return t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'wrap';

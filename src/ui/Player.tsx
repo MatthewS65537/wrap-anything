@@ -2,19 +2,23 @@ import { useEffect, useRef, useState } from 'react';
 import type { Wrap } from '../model';
 import { prefersCalm, sharedRenderer } from '../render/shared';
 import { DIMS } from '../render/timeline';
-import { IconClose, IconPause, IconPlay, IconReplay } from './icons';
+import { IconClose, IconDownload, IconPause, IconPlay, IconReplay } from './icons';
 
 interface Props {
   wrap: Wrap;
   start: number;
   onClose?: () => void;
   extra?: React.ReactNode;
+  /** Offers the wrap as a file. */
+  onDownload?: () => void;
+  /** Something is open on top, so the deck waits. */
+  waiting?: boolean;
 }
 
 /** Full-screen Wrapped-style deck: tap the right side for next, left for back, hold to pause. */
-export default function Player({ wrap, start, onClose, extra }: Props) {
+export default function Player({ wrap, start, onClose, extra, onDownload, waiting = false }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const state = useRef({ index: start, local: 0, held: false, paused: false, ended: false, dirty: true, prepared: -1 });
+  const state = useRef({ index: start, local: 0, held: false, waiting: false, paused: false, ended: false, dirty: true, prepared: -1 });
   const wake = useRef(() => {});
   const fills = useRef<(HTMLDivElement | null)[]>([]);
   const [count, setCount] = useState(0);
@@ -48,7 +52,7 @@ export default function Player({ wrap, start, onClose, extra }: Props) {
       last = now;
       raf = 0;
       const s = state.current;
-      const slide = r.slides[s.index], moving = !s.held && !s.paused && !s.ended;
+      const slide = r.slides[s.index], moving = !s.held && !s.waiting && !s.paused && !s.ended;
       if (moving) {
         s.local += dt;
         if (s.local >= slide.duration) {
@@ -74,6 +78,8 @@ export default function Player({ wrap, start, onClose, extra }: Props) {
     return () => { cancelAnimationFrame(raf); wake.current = () => {}; r.onStale = null; window.removeEventListener('resize', fit); };
   }, [wrap, W, H]);
 
+  useEffect(() => { state.current.waiting = waiting; wake.current(); }, [waiting]);
+
   const go = (delta: number) => {
     const s = state.current;
     if (delta > 0 || s.local <= 1.2) s.index = Math.max(0, Math.min(count - 1, s.index + delta));
@@ -87,6 +93,7 @@ export default function Player({ wrap, start, onClose, extra }: Props) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (waiting) return;
       if (e.key === 'ArrowRight') go(1);
       else if (e.key === 'ArrowLeft') go(-1);
       else if (e.key === ' ') { e.preventDefault(); togglePause(); }
@@ -128,16 +135,13 @@ export default function Player({ wrap, start, onClose, extra }: Props) {
           ))}
         </div>
         <div className="deck-tap" onPointerDown={onDown} onPointerUp={onUp} onPointerCancel={() => { clearTimeout(press.current.timer); state.current.held = false; wake.current(); }} onContextMenu={e => e.preventDefault()} />
-        {ended && (
-          <div className="deck-end">
-            <button className="pill-btn" onClick={replay}><IconReplay /> Watch again</button>
-            {extra}
-          </div>
-        )}
       </div>
-      <div className="deck-bar">
-        <button className="deck-btn" onClick={togglePause} aria-label={paused ? 'Resume' : 'Pause'}>{paused ? <IconPlay /> : <IconPause />}</button>
+      <div className="deck-bar" data-ended={ended || undefined}>
+        {ended ? <button className="pill-btn" onClick={replay}><IconReplay /> Watch again</button>
+          : <button className="deck-btn" onClick={togglePause} aria-label={paused ? 'Resume' : 'Pause'}>{paused ? <IconPlay /> : <IconPause />}</button>}
         <span className="deck-hint">Tap the right side for the next slide, the left to go back. Hold to pause.</span>
+        {ended && extra}
+        {onDownload && <button className="deck-btn deck-download" aria-label="Download" onClick={onDownload}><IconDownload /><span>Download</span></button>}
         {onClose && <button className="deck-btn" onClick={onClose} aria-label="Close full screen"><IconClose /></button>}
       </div>
     </div>

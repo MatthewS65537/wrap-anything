@@ -11,6 +11,8 @@ git pull --ff-only
 npm ci
 VITE_SHARE_BASE="$SHARE_BASE" npm run build
 npm run build:viewer
+cmp -s deploy/wrap-anything.service /etc/systemd/system/wrap-anything.service \
+  || echo "note: the installed systemd unit differs from deploy/wrap-anything.service; see the README to update it"
 sudo systemctl restart wrap-anything
 systemctl is-active wrap-anything
 if [ -d "$SITE" ]; then

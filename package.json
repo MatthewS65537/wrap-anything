@@ -9,6 +9,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "test": "python3 -B -m unittest discover -s deploy",
     "build:viewer": "tsc --noEmit && vite build --mode viewer"
   },
   "dependencies": {

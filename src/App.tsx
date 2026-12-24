@@ -1,21 +1,27 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { blankWrap, decodeShare, encodeShare, EXAMPLES, exportJson, FORMAT_LABEL, hasSavedWrap, loadWrap, parseCsv, sanitizeWrap, saveWrap, slugify, type Format, type Stat, type Style, type Wrap } from './model';
+import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as library from './library';
+import { blankWrap, decodeShare, defaultWrap, encodeShare, EXAMPLES, exportJson, FORMAT_LABEL, parseCsv, sameWrap, sanitizeWrap, slugify, type Format, type Stat, type Style, type Wrap } from './model';
 import { ensureFonts } from './render/paint';
 import { chromeVars } from './theme';
 import { Editor, PaceField, type Edit } from './ui/Editor';
 import { usePhone, useVisibleViewport } from './ui/hooks';
-import { IconDownload, IconEdit, IconFilm, IconLink, IconPalette, IconPlay, IconPlus, IconShare } from './ui/icons';
+import { IconDownload, IconEdit, IconFilm, IconLibrary, IconLink, IconPalette, IconPlay, IconPlus, IconShare } from './ui/icons';
+import { LibrarySheet, type Deleted } from './ui/LibrarySheet';
+import { SaveProblem, SaveStatus } from './ui/SaveStatus';
+import { Part } from './ui/Part';
 import { Sheet } from './ui/Sheet';
 import type { Focus } from './ui/Stage';
 import { StartSheet } from './ui/StartSheet';
 import { ThemePanel, ThemePicker } from './ui/ThemePicker';
 
+const loadPlayer = () => import('./ui/Player'), loadExport = () => import('./ui/ExportDialog');
 const Stage = lazy(() => import('./ui/Stage'));
-const Player = lazy(() => import('./ui/Player'));
-const ExportDialog = lazy(() => import('./ui/ExportDialog'));
+const Player = lazy(loadPlayer);
+const ExportDialog = lazy(loadExport);
 
 const FORMATS = Object.keys(FORMAT_LABEL) as Format[];
 type Tab = 'edit' | 'look' | 'share';
+interface Toast { text: string; label?: string; act?: () => void }
 
 function readShared(): Wrap | null {
   const m = location.hash.match(/[#&]w=([A-Za-z0-9_-]+)/);
@@ -26,8 +32,14 @@ function readShared(): Wrap | null {
 function download(blob: Blob, name: string) { void import('./export').then(m => m.download(blob, name)); }
 
 export function App() {
-  const [first] = useState(() => !hasSavedWrap());
-  const [wrap, setWrap] = useState<Wrap>(loadWrap);
+  const [boot] = useState(library.first);
+  const first = !boot.saved;
+  const [wrap, setWrap] = useState<Wrap>(boot.wrap);
+  const [openId, setOpenId] = useState(boot.id);
+  /** The saved wrap being edited. Every change goes there. */
+  const doc = useRef(boot.id);
+  /** An example, a blank or the like as it was opened. It is saved once it differs from this. */
+  const untouched = useRef<Wrap | null>(boot.saved ? null : boot.wrap);
   const [shared, setShared] = useState<Wrap | null>(readShared);
   const [fonts, setFonts] = useState<Partial<Record<Style, boolean>>>({});
   const [selected, setSelected] = useState<string | null>(null);
@@ -35,8 +47,9 @@ export function App() {
   const [player, setPlayer] = useState<number | null>(null);
   const [exporting, setExporting] = useState(false);
   const [starting, setStarting] = useState(first && !shared);
+  const [browsing, setBrowsing] = useState(false);
   const [tab, setTab] = useState<Tab>('edit');
-  const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
+  const [toast, setToast] = useState<Toast | null>(null);
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const toastTimer = useRef(0);
   const phone = usePhone();
@@ -47,19 +60,27 @@ export function App() {
   latest.current = wrap;
 
   useEffect(() => { void ensureFonts(shown).then(() => setFonts(f => (f[shown.style] ? f : { ...f, [shown.style]: true }))); }, [shown]);
-  useEffect(() => { const t = setTimeout(() => saveWrap(wrap), 250); return () => clearTimeout(t); }, [wrap]);
-  useEffect(() => {
-    const flush = () => saveWrap(latest.current);
-    window.addEventListener('pagehide', flush);
-    return () => window.removeEventListener('pagehide', flush);
+  const keep = useCallback((w: Wrap) => {
+    if (untouched.current && sameWrap(untouched.current, w)) return;
+    untouched.current = null;
+    library.edit(doc.current, w);
   }, []);
+  useEffect(() => keep(wrap), [wrap, keep]);
   useEffect(() => { document.documentElement.dataset.style = shown.style; }, [shown.style]);
 
-  const say = useCallback((text: string, undo?: () => void) => {
-    setToast({ text, undo });
+  const say = useCallback((text: string, act?: () => void, label = 'Undo') => {
+    setToast({ text, act, label });
     clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), undo ? 8000 : 2800);
+    toastTimer.current = window.setTimeout(() => setToast(null), act ? 8000 : Math.max(2800, text.length * 60));
   }, []);
+
+  const notLoaded = useCallback(() => {
+    setPlayer(null);
+    setExporting(false);
+    say('That part of the app didn’t load. Check your connection, then reload the page.');
+  }, [say]);
+  // Everything is fetched while the server is known to be there, so an outage or an update doesn't take parts of the app away.
+  useEffect(() => { const t = setTimeout(() => { void Promise.allSettled([loadPlayer(), loadExport(), import('./ui/Still')]); }, 3000); return () => clearTimeout(t); }, []);
 
   const edit = setWrap as Edit;
   const show = useCallback((slide: number, replay = false) => setFocus({ slide, replay, nonce: Math.random() }), []);
@@ -74,23 +95,77 @@ export function App() {
     });
   }, [say, select]);
 
-  /** Swaps in a whole wrap, keeping the old one a click away. */
-  const replace = (next: Wrap, message: string) => {
-    const old = latest.current;
+  /** Puts another wrap on screen. The one before it is already saved. */
+  const turnTo = useCallback((id: string, next: Wrap, saved: boolean) => {
+    keep(latest.current);
+    library.flush();
+    doc.current = id;
+    untouched.current = saved ? null : next;
+    library.setOpen(id);
+    setOpenId(id);
     setWrap(next);
     setSelected(null);
-    setStarting(false);
-    setTab('edit');
+    setToast(null);
     show(0, true);
-    say(message, () => { setWrap(old); setSelected(null); show(0, true); });
+  }, [keep, show]);
+  const begin = (id: string, next: Wrap, saved: boolean) => {
+    turnTo(id, next, saved);
+    setStarting(false);
+    setBrowsing(false);
+    setTab('edit');
+  };
+  const openSaved = (id: string) => {
+    const s = library.get(id);
+    if (!s) return;
+    if (id === doc.current) { setStarting(false); setBrowsing(false); return; }
+    begin(id, s.wrap, true);
+    say('Opened “' + library.nameOf(s) + '”');
+  };
+
+  useEffect(() => {
+    library.setOpen(doc.current);
+    const unwatch = library.watch({
+      onUpdated: next => { setWrap(next); say('Updated with changes made somewhere else'); },
+      onForked: (id, name) => {
+        doc.current = id;
+        setOpenId(id);
+        say('This wrap was also changed somewhere else, so both versions are in My wraps. You’re editing “' + name + '”.');
+      },
+      onDeleted: () => {
+        const w = latest.current, id = library.newId();
+        doc.current = id;
+        untouched.current = w;
+        library.setOpen(id);
+        setOpenId(id);
+        say('This wrap was deleted somewhere else', () => { untouched.current = null; library.edit(id, w); library.setOpen(id); }, 'Keep it');
+      },
+    });
+    const stop = library.start();
+    return () => { unwatch(); stop(); };
+  }, [say]);
+
+  const deleteWrap = (id: string) => {
+    const open = id === doc.current;
+    if (open) { keep(latest.current); untouched.current = latest.current; }
+    const s = library.get(id), undo = library.remove(id);
+    if (!open) return undo;
+    const next = library.all()[0], stand = next?.id ?? library.newId();
+    turnTo(stand, next?.wrap ?? defaultWrap(), !!next);
+    return () => { undo(); if (doc.current === stand && s) turnTo(id, s.wrap, true); };
+  };
+  const closeLibrary = (deleted: Deleted[]) => {
+    setBrowsing(false);
+    if (!deleted.length) return;
+    say(deleted.length === 1 ? 'Deleted “' + library.nameOf(deleted[0].saved) + '”' : 'Deleted ' + deleted.length + ' wraps', () => deleted.forEach(d => d.undo()));
   };
 
   const importFile = async (file: File) => {
     try {
       const text = await file.text();
       const data = /\.csv$/i.test(file.name) || !/^\s*[{[]/.test(text) ? parseCsv(text) : JSON.parse(text);
-      const next = sanitizeWrap(data, latest.current);
-      replace(next, 'Opened ' + file.name + ', ' + next.stats.length + (next.stats.length === 1 ? ' stat' : ' stats'));
+      const next = sanitizeWrap(data, { ...blankWrap(latest.current), title: file.name.replace(/\.\w+$/, '').slice(0, 80) });
+      begin(library.add(next), next, true);
+      say('Opened ' + file.name + ' and saved it to My wraps');
     } catch (e) {
       say('Could not open ' + file.name + ': ' + ((e as Error).message || 'unreadable file'));
     }
@@ -108,14 +183,19 @@ export function App() {
   };
   const saveFile = () => download(new Blob([exportJson(wrap)], { type: 'application/json' }), slugify(wrap.title) + '.json');
 
-  const closeShared = useCallback(() => { setShared(null); history.replaceState(null, '', location.pathname); }, []);
+  const closeShared = useCallback(() => { setShared(null); setExporting(false); history.replaceState(null, '', location.pathname); }, []);
   const sharedExtra = useMemo(() => shared && (
-    <button className="pill-btn" onClick={() => { setWrap(shared); closeShared(); }}>Edit a copy</button>
-  ), [shared, closeShared]);
+    <button className="pill-btn" onClick={() => { turnTo(library.add(shared), shared, true); closeShared(); say('Saved a copy to My wraps'); }}>Edit a copy</button>
+  ), [shared, closeShared, turnTo, say]);
 
   if (shared) {
     return ready
-      ? <Suspense fallback={<div className="boot" />}><Player wrap={shared} start={0} extra={sharedExtra} onClose={closeShared} /></Suspense>
+      ? (
+        <div style={chromeVars(shared) as React.CSSProperties}>
+          <Part waiting={<div className="boot" />}><Player wrap={shared} start={0} extra={sharedExtra} onDownload={() => setExporting(true)} waiting={exporting} onClose={closeShared} /></Part>
+          {exporting && <Part onFail={notLoaded}><ExportDialog wrap={shared} guest onClose={() => setExporting(false)} /></Part>}
+        </div>
+      )
       : <div className="boot" />;
   }
 
@@ -136,8 +216,9 @@ export function App() {
           <svg viewBox="0 0 32 32" aria-hidden="true"><rect className="brand-box" x="3" y="11" width="26" height="18" rx="4" /><rect className="brand-box" x="1.5" y="5.5" width="29" height="7" rx="3" /><rect className="brand-ribbon" x="14" y="5.5" width="4" height="23.5" /></svg>
           <span>Wrap Anything</span>
         </h1>
-        {phone && <span className="spacer" />}
-        <button className="ghost-btn new-btn" onClick={() => setStarting(true)}><IconPlus />New</button>
+        <button className="ghost-btn" onClick={() => setBrowsing(true)}><IconLibrary />My wraps</button>
+        <button className="ghost-btn new-btn" aria-label="New wrap" onClick={() => setStarting(true)}><IconPlus /><span>New</span></button>
+        {phone && <><span className="spacer" /><SaveStatus /></>}
         {!phone && (
           <>
             {styles}
@@ -149,12 +230,14 @@ export function App() {
               </select>
             </label>
             <span className="spacer" />
-            <button className="ghost-btn" onClick={copyLink}><IconLink />Copy link</button>
+            <SaveStatus />
+            <button className="ghost-btn copy-btn" aria-label="Copy link" onClick={copyLink}><IconLink /><span>Copy link</span></button>
           </>
         )}
         <button className="ghost-btn" onClick={() => setPlayer(0)}><IconPlay />Play</button>
         {!phone && <button className="primary" onClick={() => setExporting(true)}><IconFilm />Export</button>}
       </header>
+      <SaveProblem onSaveFile={saveFile} />
 
       <main className="workspace">
         <aside className="panel">
@@ -191,16 +274,16 @@ export function App() {
                 <button className={'share' in navigator ? undefined : 'primary'} onClick={copyLink}><IconLink />Copy link</button>
               </section>
               <section className="group">
-                <h2>Save it</h2>
-                <button onClick={() => setExporting(true)}><IconFilm />Export video or slides</button>
+                <h2>Keep it as files</h2>
+                <button onClick={() => setExporting(true)}><IconFilm />Download video or PNGs</button>
                 <button onClick={saveFile}><IconDownload />Save wrap file</button>
               </section>
             </div>
           )}
         </aside>
-        <Suspense fallback={<section className="stage" aria-label="Preview" data-format={wrap.format} />}>
-          <Stage wrap={wrap} ready={ready} focus={focus} paused={player !== null || exporting || (starting && !first)} quiet={first} onOpenPlayer={setPlayer} />
-        </Suspense>
+        <Part waiting={<section className="stage" aria-label="Preview" data-format={wrap.format} />}>
+          <Stage wrap={wrap} ready={ready} focus={focus} paused={player !== null || exporting || browsing || (starting && !first)} quiet={first} onOpenPlayer={setPlayer} />
+        </Part>
       </main>
 
       {phone && (
@@ -211,16 +294,18 @@ export function App() {
         </nav>
       )}
 
-      <Suspense fallback={null}>
-        {player !== null && <Player wrap={wrap} start={player} onClose={() => setPlayer(null)} />}
-        {exporting && <ExportDialog wrap={wrap} onSaveFile={saveFile} onClose={() => setExporting(false)} />}
-      </Suspense>
+      {player !== null && <Part onFail={notLoaded}><Player wrap={wrap} start={player} onClose={() => setPlayer(null)} /></Part>}
+      {exporting && <Part onFail={notLoaded}><ExportDialog wrap={wrap} onSaveFile={saveFile} onClose={() => setExporting(false)} /></Part>}
       {starting && (
         <StartSheet
           first={first} onClose={() => setStarting(false)} onFile={importFile}
-          onBlank={() => { const next = blankWrap(wrap); replace(next, 'Started an empty wrap'); setSelected(null); }}
-          onExample={id => { const ex = EXAMPLES.find(e => e.id === id)!; replace(ex.wrap(), 'Opened “' + ex.name + '”'); }}
+          onBlank={() => begin(library.newId(), blankWrap(wrap), false)}
+          onExample={id => begin(library.newId(), EXAMPLES.find(e => e.id === id)!.wrap(), false)}
+          onOpen={openSaved} onLibrary={() => { setStarting(false); setBrowsing(true); }}
         />
+      )}
+      {browsing && (
+        <LibrarySheet openId={openId} onOpen={openSaved} onDelete={deleteWrap} onClose={closeLibrary} onNew={() => { setBrowsing(false); setStarting(true); }} />
       )}
       {shareUrl && (
         <Sheet title="Share this wrap" onClose={() => setShareUrl(null)}>
@@ -230,7 +315,7 @@ export function App() {
       )}
       <div className="toast" role="status" aria-live="polite" data-show={!!toast || undefined}>
         <span>{toast?.text}</span>
-        {toast?.undo && <button onClick={() => { toast.undo!(); setToast(null); }}>Undo</button>}
+        {toast?.act && <button onClick={() => { const { act } = toast; setToast(null); act!(); }}>{toast.label}</button>}
       </div>
     </div>
   );

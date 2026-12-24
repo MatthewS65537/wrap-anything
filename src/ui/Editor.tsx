@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { blankStat, KIND_LABEL, MAX_ITEMS, MAX_STATS, parseValue, uid, type Stat, type StatKind, type Wrap } from '../model';
+import { blankStat, KIND_LABEL, MAX_ITEMS, MAX_NOTE, MAX_STATS, parseValue, tidyNote, uid, type Stat, type StatKind, type Wrap } from '../model';
 import { assignObjects, pickedObject, type ObjectId } from '../objects';
 import { buildSlides, type Slide } from '../render/timeline';
 import { useReorder } from './hooks';
@@ -39,6 +39,22 @@ export function PaceField({ pace, edit }: { pace: number; edit: Edit }) {
     </Field>
   );
 }
+
+const NoteField = memo(function NoteField({ note, edit }: { note: string; edit: Edit }) {
+  const id = useId(), left = MAX_NOTE - note.length;
+  return (
+    <div className="field">
+      <div className="field-head">
+        <label htmlFor={id}>Note, if you like</label>
+        <span className="count" id={id + 'n'} data-low={left <= 20 || undefined}>{note.length} of {MAX_NOTE}</span>
+      </div>
+      <textarea
+        id={id} rows={3} value={note} maxLength={MAX_NOTE} aria-describedby={id + 'n'} placeholder="A sentence or two to end on"
+        onChange={e => { const v = tidyNote(e.target.value); edit(w => ({ ...w, note: v })); }}
+      />
+    </div>
+  );
+});
 
 type TextKey = 'title' | 'subtitle' | 'owner' | 'period' | 'outro';
 
@@ -166,6 +182,7 @@ export const Editor = memo(function Editor({ wrap, edit, selected, phone, onSele
       <section className="group" aria-labelledby="end-h" onFocus={() => onShow(wrap.stats.length + 1)}>
         <h2 id="end-h">Closing</h2>
         <TextField name="outro" label="Closing line" value={wrap.outro} max={60} edit={edit} />
+        <NoteField note={wrap.note} edit={edit} />
         {!phone && <PaceField pace={wrap.pace} edit={edit} />}
       </section>
     </div>
