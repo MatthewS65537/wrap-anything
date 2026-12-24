@@ -1,7 +1,8 @@
-import { lazy, memo, Suspense, useMemo } from 'react';
+import { lazy, memo, useMemo } from 'react';
 import type { StatKind, Wrap } from '../model';
 import { objectsFor, type ObjectId } from '../objects';
 import { withObject, type Slide } from '../render/timeline';
+import { Part } from './Part';
 
 const Still = lazy(() => import('./Still'));
 
@@ -21,7 +22,7 @@ export const ObjectPicker = memo(function ObjectPicker({ wrap, slide, auto, pick
   const tile = (id: ObjectId, name: string, checked: boolean, pick: ObjectId | undefined) => (
     <button key={pick ?? 'auto'} role="radio" aria-checked={checked} className="object-tile" onClick={() => onPick(pick)}>
       <span className="object-art" data-ground={wrap.style === 'classic' ? slide.ground : undefined}>
-        <Suspense fallback={null}><Still wrap={wrap} slide={withObject(wrap, sample, id)} width={52} height={52} /></Suspense>
+        <Part><Still wrap={wrap} slide={withObject(wrap, sample, id)} width={52} height={52} /></Part>
       </span>
       <span>{name}</span>
     </button>

@@ -18,7 +18,7 @@ const FACES: Record<Style, string[]> = {
 
 /** Loads only the faces this wrap's style draws with, in the alphabets its words use. */
 export async function ensureFonts(w: Wrap) {
-  const text = 'Wrap 0123456789 Anything ' + [w.title, w.subtitle, w.owner, w.period, w.outro,
+  const text = 'Wrap 0123456789 Anything ' + [w.title, w.subtitle, w.owner, w.period, w.outro, w.note,
     ...w.stats.flatMap(s => [s.label, s.value, s.unit, s.caption, ...s.items.flatMap(i => [i.name, i.value])])].join(' ');
   await Promise.all(FACES[w.style].map(f => document.fonts.load(f, text).catch(() => null)));
 }
@@ -201,6 +201,39 @@ function wrapLines(ctx: Ctx, text: string, maxW: number, maxLines = 99): string[
   return lines;
 }
 
+const graphemes = 'Segmenter' in Intl ? new Intl.Segmenter() : null;
+const letters = (word: string) => (graphemes ? Array.from(graphemes.segment(word), g => g.segment) : Array.from(word));
+
+/** Wraps a note at spaces and at its own line breaks. A run too long for a line, such as a web address or Chinese, breaks inside. */
+function breakNote(ctx: Ctx, note: string, maxW: number): string[] {
+  const fits = (s: string) => ctx.measureText(s).width <= maxW;
+  return note.split('\n').flatMap(part => wrapLines(ctx, part, maxW)).flatMap(line => {
+    if (fits(line)) return [line];
+    const out: string[] = [];
+    let cur = '';
+    for (const ch of letters(line)) {
+      if (!cur || fits(cur + ch) || /^[，。、！？；：）」』”’,.!?;:)]/.test(ch)) cur += ch;
+      else { out.push(cur); cur = ch; }
+    }
+    return [...out, cur];
+  });
+}
+
+/** The narrowest setting that takes no more lines, so a note doesn't end on a word by itself. */
+function noteLines(ctx: Ctx, note: string, maxW: number): string[] {
+  let best = breakNote(ctx, note, maxW);
+  for (let k = 0.97; k > 0.6; k -= 0.03) {
+    const lines = breakNote(ctx, note, maxW * k);
+    if (lines.length > best.length) break;
+    best = lines;
+  }
+  return best;
+}
+
+/** How many summary rows the closing slide lists. A note takes its room from the rows rather than shrinking everything. */
+const closingRows = (rows: number, rowH: number, box: Box, rest: number, least: number) =>
+  Math.min(rows, Math.max(least, Math.floor((box.h * 1.06 - rest) / rowH)));
+
 function ellipsize(ctx: Ctx, text: string, maxW: number) {
   if (ctx.measureText(text).width <= maxW) return text;
   let t = text;
@@ -237,7 +270,7 @@ export interface Placed {
 const REVEAL = 0.62;
 
 export function composeText(ctx: Ctx, wrap: Wrap, slide: Slide): Placed {
-  const L = layoutFor(wrap.format, slide.kind, slide.stat?.kind);
+  const L = layoutFor(wrap.format, slide.kind, slide.stat?.kind, slide.kind === 'outro' && !!wrap.note);
   const box = L.text;
   ctx.save();
   const blocks = wrap.style === 'modern' ? composeModern(ctx, wrap, slide, L) : composeClassic(ctx, wrap, slide, L);
@@ -341,13 +374,24 @@ function composeModern(ctx: Ctx, wrap: Wrap, slide: Slide, L: Layout): Block[] {
     const size = fitSize(ctx, title, maxW, L.W > L.H ? 104 : 112, 56, s => setFont(ctx, 760, s, FONT.sans, false, -0.04), 2);
     setFont(ctx, 760, size, FONT.sans, false, -0.04);
     const lines = wrapLines(ctx, title, maxW, 2);
-    blocks.push({ h: lines.length * size, gap: 56, at: 0.25, draw: (ctx, y) => {
+    blocks.push({ h: lines.length * size, gap: wrap.note ? 30 : 56, at: 0.25, draw: (ctx, y) => {
       setFont(ctx, 760, size, FONT.sans, false, -0.04);
       ctx.fillStyle = MODERN.text;
       lines.forEach((l, i) => ctx.fillText(l, x - size * 0.04, y + size * 0.8 + i * size));
     } });
-    const stats = wrap.stats.slice(0, 6);
     const cols = maxW > 700 ? 2 : 1;
+    let stats = wrap.stats.slice(0, 6), late = 0;
+    if (wrap.note) {
+      setFont(ctx, 450, 42, FONT.sans, false, -0.008);
+      const note = noteLines(ctx, wrap.note, Math.min(maxW, 820)), h = note.length * 58;
+      blocks.push({ h, gap: 50, at: 0.45, draw: (ctx, y) => {
+        setFont(ctx, 450, 42, FONT.sans, false, -0.008);
+        ctx.fillStyle = MODERN.soft;
+        note.forEach((l, i) => ctx.fillText(l, x, y + 42 + i * 58));
+      } });
+      stats = stats.slice(0, cols * closingRows(Math.ceil(stats.length / cols), 150, box, lines.length * size + h + 80 + 80, cols === 2 ? 1 : 2));
+      late = 0.2;
+    }
     const colW = (maxW - (cols - 1) * 40) / cols;
     const rowH = 150;
     for (let r = 0; r < Math.ceil(stats.length / cols); r++) {
@@ -357,7 +401,7 @@ function composeModern(ctx: Ctx, wrap: Wrap, slide: Slide, L: Layout): Block[] {
         const size = fitSize(ctx, statSummaryValue(s), colW - 30, 64, 34, z => setFont(ctx, 720, z, FONT.sans, false, -0.03));
         return { label, size, value: ellipsize(ctx, statSummaryValue(s), colW - 30), ink: MODERN.ink[wrap.stats.indexOf(s) % MODERN.ink.length] };
       });
-      blocks.push({ h: rowH - 24, gap: 24, at: 0.5 + r * 0.14, draw: (ctx, y) => {
+      blocks.push({ h: rowH - 24, gap: 24, at: 0.5 + late + r * 0.14, draw: (ctx, y) => {
         row.forEach((s, c) => {
           const cx = x + c * (colW + 40);
           ctx.fillStyle = s.ink;
@@ -372,7 +416,7 @@ function composeModern(ctx: Ctx, wrap: Wrap, slide: Slide, L: Layout): Block[] {
       } });
     }
     const foot = [wrap.owner, wrap.period].filter(Boolean).join(', ');
-    if (foot) blocks.push({ h: 40, at: 0.5 + Math.ceil(stats.length / cols) * 0.14 + 0.1, draw: (ctx, y) => {
+    if (foot) blocks.push({ h: 40, at: 0.5 + late + Math.ceil(stats.length / cols) * 0.14 + 0.1, draw: (ctx, y) => {
       setFont(ctx, 500, 32, FONT.sans);
       ctx.fillStyle = MODERN.muted;
       ctx.fillText(ellipsize(ctx, foot, maxW), x, y + 32);
@@ -554,8 +598,20 @@ function composeClassic(ctx: Ctx, wrap: Wrap, slide: Slide, L: Layout): Block[] 
       lines.forEach((l, i) => ctx.fillText(l, cx, y + size * 0.78 + i * size));
     } });
     blocks.push({ h: 24, gap: 40, at: 0.4, draw: (ctx, y, t) => ornament(ctx, cx, y + 12, Math.min(420, maxW * 0.6) * easeOutCubic(seg(t, 0.4, 1.3)), C.brassLight) });
-    wrap.stats.slice(0, 7).forEach((s, i) => {
-      blocks.push({ h: 84, at: 0.55 + i * 0.12, draw: (ctx, y) => {
+    let stats = wrap.stats.slice(0, 7), late = 0;
+    if (wrap.note) {
+      setFont(ctx, 'italic 400', 44, FONT.body);
+      const note = noteLines(ctx, wrap.note, Math.min(maxW, 800)), h = note.length * 58;
+      blocks.splice(1, 0, { h, gap: 32, at: 0.45, draw: (ctx, y) => {
+        setFont(ctx, 'italic 400', 44, FONT.body);
+        ctx.fillStyle = 'rgba(239,227,200,0.94)';
+        note.forEach((l, i) => ctx.fillText(l, cx, y + 42 + i * 58));
+      } });
+      stats = stats.slice(0, closingRows(stats.length, 84, box, lines.length * size + 26 + h + 32 + 64 + 78, 2));
+      late = 0.2;
+    }
+    stats.forEach((s, i) => {
+      blocks.push({ h: 84, at: 0.55 + late + i * 0.12, draw: (ctx, y) => {
         leaderRow(ctx, box.x, y + 56, maxW, s.label, statSummaryValue(s),
           () => { setFont(ctx, 400, 38, FONT.body); ctx.fillStyle = 'rgba(239,227,200,0.88)'; },
           () => { setFont(ctx, 600, 46, FONT.display); ctx.fillStyle = C.brassLight; },
@@ -565,7 +621,7 @@ function composeClassic(ctx: Ctx, wrap: Wrap, slide: Slide, L: Layout): Block[] 
     const foot = wrap.owner ? 'With compliments, ' + wrap.owner : '';
     if (foot) {
       blocks[blocks.length - 1].gap = 34;
-      blocks.push({ h: 44, at: 0.55 + Math.min(7, wrap.stats.length) * 0.12 + 0.1, draw: (ctx, y) => {
+      blocks.push({ h: 44, at: 0.55 + late + stats.length * 0.12 + 0.1, draw: (ctx, y) => {
         setFont(ctx, 'italic 400', 36, FONT.body);
         ctx.fillStyle = 'rgba(239,227,200,0.7)';
         ctx.textAlign = 'center';

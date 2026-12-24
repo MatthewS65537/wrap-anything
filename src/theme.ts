@@ -276,6 +276,12 @@ export function classicTheme(w: Wrap): ClassicTheme {
   return t.kind === 'classic' ? t : resolveClassic('default');
 }
 
+/** What to call the theme a wrap shows in. Empty for the style's original colours. */
+export function themeName(w: Wrap) {
+  if (w.style === 'modern' && w.theme === 'custom') return 'your colours';
+  return w.theme === 'default' ? '' : PRESETS.find(p => p.id === w.theme && p[w.style])?.name ?? '';
+}
+
 /** Seeds the custom colours from whatever theme is showing, so customising starts where the user is. */
 export function customFrom(w: Wrap): CustomColors {
   if (w.theme === 'custom') return w.custom;

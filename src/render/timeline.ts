@@ -50,6 +50,12 @@ export function withObject(w: Wrap, slide: Slide, object: ObjectId): Slide {
   return s;
 }
 
+/** Extra seconds for reading a note, on top of the usual time for the closing slide. Scripts written without spaces say more per character. */
+function readingTime(note: string) {
+  const dense = note.match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g)?.length ?? 0;
+  return (note.length + dense) / 20;
+}
+
 export function buildSlides(w: Wrap): Slide[] {
   const out: Slide[] = [];
   const objects = assignObjects(w.stats, w.style);
@@ -63,7 +69,7 @@ export function buildSlides(w: Wrap): Slide[] {
       ground: i % 2 === 0 ? 'paper' : 'wood', key: '',
     });
   });
-  out.push({ kind: 'outro', statIndex: -1, duration: w.pace + 1, accent: pal[0], tone: 0, ground: 'wood', key: '' });
+  out.push({ kind: 'outro', statIndex: -1, duration: w.pace + 1 + readingTime(w.note), accent: pal[0], tone: 0, ground: 'wood', key: '' });
   for (const s of out) s.key = sceneKey(w, s);
   return out;
 }
@@ -90,16 +96,18 @@ export interface Box { x: number; y: number; w: number; h: number }
 export interface Layout { W: number; H: number; obj: Box; text: Box; vAlign: 'top' | 'center' | 'bottom' }
 
 /** Where things may go. In stacked layouts the text decides its own height and the object takes the rest. */
-export function layoutFor(format: Format, kind: SlideKind, statKind?: StatKind): Layout {
+export function layoutFor(format: Format, kind: SlideKind, statKind?: StatKind, note = false): Layout {
   const [W, H] = DIMS[format];
   const list = kind === 'stat' && statKind === 'list';
   if (format === 'story') {
     if (kind === 'intro') return { W, H, obj: { x: 0, y: 150, w: W, h: 970 }, text: { x: 96, y: 1150, w: 888, h: 600 }, vAlign: 'bottom' };
+    if (kind === 'outro' && note) return { W, H, obj: { x: 0, y: 120, w: W, h: 430 }, text: { x: 96, y: 580, w: 888, h: 1180 }, vAlign: 'bottom' };
     if (kind === 'outro') return { W, H, obj: { x: 0, y: 120, w: W, h: 610 }, text: { x: 96, y: 760, w: 888, h: 1000 }, vAlign: 'bottom' };
     if (list) return { W, H, obj: { x: 0, y: 120, w: W, h: 730 }, text: { x: 96, y: 880, w: 888, h: 880 }, vAlign: 'bottom' };
     return { W, H, obj: { x: 0, y: 150, w: W, h: 1000 }, text: { x: 96, y: 1180, w: 888, h: 580 }, vAlign: 'bottom' };
   }
   if (format === 'square') {
+    if (note) return { W, H, obj: { x: 716, y: 140, w: 316, h: 800 }, text: { x: 84, y: 84, w: 600, h: 912 }, vAlign: 'center' };
     if (kind === 'outro' || list) return { W, H, obj: { x: 620, y: 140, w: 420, h: 800 }, text: { x: 84, y: 90, w: 520, h: 900 }, vAlign: 'center' };
     return { W, H, obj: { x: 0, y: 50, w: W, h: 540 }, text: { x: 90, y: 590, w: 900, h: 420 }, vAlign: 'bottom' };
   }

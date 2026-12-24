@@ -1,5 +1,5 @@
 [Unit]
-Description=Wrap Anything (static web app on 127.0.0.1:8097, published to the tailnet by Tailscale Serve)
+Description=Wrap Anything (web app and wrap library on 127.0.0.1:8097, published to the tailnet by Tailscale Serve)
 After=network-online.target
 Wants=network-online.target
 
@@ -15,6 +15,9 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only
 PrivateTmp=yes
+# The wrap library lives here (/var/lib/wrap-anything), outside the checkout and the build, so deploys never touch it.
+StateDirectory=wrap-anything
+StateDirectoryMode=0700
 
 [Install]
 WantedBy=multi-user.target

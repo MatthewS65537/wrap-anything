@@ -25,6 +25,13 @@ export const IconPalette = base(<><path d="M10 3.8a6.2 6.2 0 1 0 0 12.4c1 0 1.5-
 export const IconShare = base(<path d="M10 12V3.8M7 6.5l3-2.7 3 2.7M6.5 9H5v7h10V9h-1.5" />);
 export const IconGrip = base(<path d="M7.5 5.5h.01M12.5 5.5h.01M7.5 10h.01M12.5 10h.01M7.5 14.5h.01M12.5 14.5h.01" strokeWidth="2.2" />);
 
+export const IconLibrary = base(<><rect x="4" y="9" width="12" height="7" rx="1.8" /><path d="M5.5 6.4h9M7 3.8h6" /></>);
+export const IconMore = base(<path d="M5 10h.01M10 10h.01M15 10h.01" strokeWidth="2.4" />);
+export const IconCheck = base(<path d="M5 10.5l3.4 3.3L15 6.8" />);
+export const IconDevice = base(<><rect x="3.5" y="4.5" width="13" height="8.5" rx="1.6" /><path d="M7.5 16h5" /></>);
+export const IconAlert = base(<><path d="M10 3.8l6.8 11.7H3.2z" /><path d="M10 8.4v3.2M10 13.6h.01" /></>);
+export const IconImage = base(<><rect x="3.5" y="4.5" width="13" height="11" rx="2" /><circle cx="7.4" cy="8.2" r="1.1" /><path d="M4 14l3.8-3.6 2.4 2.2 2.6-2.8 3.4 3.6" /></>);
+
 export const KindGlyph = ({ kind }: { kind: string }) => {
   if (kind === 'percent') return <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" strokeOpacity=".3" strokeWidth="2.5" /><path d="M10 4a6 6 0 0 1 5.2 9" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" /></svg>;
   if (kind === 'list') return <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" fill="currentColor"><rect x="3.5" y="9" width="3" height="7" rx="1" /><rect x="8.5" y="4" width="3" height="12" rx="1" /><rect x="13.5" y="11" width="3" height="5" rx="1" /></svg>;
